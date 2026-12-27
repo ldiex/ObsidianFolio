@@ -1,0 +1,32 @@
+ObsidianFolio Reader
+Based on Folio — Copyright (C) 2026 proclus381 (https://github.com/proclus381/folio)
+
+Modified and extended by ObsidianFolio contributors (December 2026) as a standalone Obsidian
+desktop plugin featuring:
+  - Single-note 3D physical book view with live Markdown reload
+  - Obsidian Flavored Markdown typesetting (Callouts, code blocks, highlights, tasks,
+    transclusions, wikilinks, LaTeX math with CJK support, Mermaid diagrams, and Handbook style)
+  - Scoped plugin UI, runtime asset/worker loader, and Vault-integrated storage
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License, version 3, as published by the Free Software Foundation. The full
+licence text is in the file LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+General Public License for more details.
+
+
+These bundled third-party components keep their own licences:
+
+  folio/vendor/three    three.js, MIT License (folio/vendor/three/LICENSE)
+  folio/vendor/pdfjs    PDF.js, Apache License 2.0 (folio/vendor/pdfjs/LICENSE); its character
+                        maps and standard fonts have licences of their own
+                        (folio/vendor/pdfjs/cmaps/LICENSE,
+                        folio/vendor/pdfjs/standard_fonts/LICENSE_*)
+  folio/vendor/mathjax  MathJax, Apache License 2.0
+  folio/vendor/mermaid  Mermaid, MIT License
+  folio/fonts           the interface's typefaces, SIL Open Font License 1.1
+                        (folio/fonts/LICENSE-*.txt)
+  folio/assets/type     the books' typefaces and word-division tables: see
+                        folio/assets/type/LICENSES.txt

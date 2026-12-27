@@ -1,0 +1,9 @@
+{
+  "id": "obsidian-folio-reader",
+  "name": "ObsidianFolio Reader",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Read any Markdown note as a realistic 3D physical book with print-quality typesetting, paper textures, lighting, bookmarks, and highlights.",
+  "author": "ObsidianFolio",
+  "isDesktopOnly": true
+}
