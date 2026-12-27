@@ -6,6 +6,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(PLUGIN_ROOT, 'dist');
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'manifest.json'), 'utf8'));
+const RELEASE_FILES = ['main.js', 'manifest.json', 'styles.css'];
 
 const rawVaultPath = process.argv[2] || process.env.OBSIDIAN_VAULT;
 const vaultPath = rawVaultPath ? rawVaultPath.replace(/^["']|["']$/g, '') : '';
@@ -21,35 +22,30 @@ if (!fs.existsSync(resolvedVault)) {
   process.exit(1);
 }
 if (!fs.existsSync(DIST)) {
-  console.error(`dist/ directory missing. Run "npm run build" first.`);
+  console.error('dist/ directory missing. Run "npm run build" first.');
   process.exit(1);
 }
 
 const targetDir = path.join(resolvedVault, '.obsidian', 'plugins', MANIFEST.id);
 fs.mkdirSync(targetDir, { recursive: true });
 
-function copyRecursive(srcDir, destDir) {
-  let count = 0;
-  fs.mkdirSync(destDir, { recursive: true });
-  for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    const src = path.join(srcDir, ent.name);
-    const dest = path.join(destDir, ent.name);
-    if (ent.isDirectory()) {
-      count += copyRecursive(src, dest);
-    } else {
-      const s = fs.statSync(src);
-      if (fs.existsSync(dest)) {
-        const d = fs.statSync(dest);
-        if (d.size === s.size && Math.floor(d.mtimeMs) === Math.floor(s.mtimeMs)) continue;
-      }
-      fs.copyFileSync(src, dest);
-      fs.utimesSync(dest, s.atime, s.mtime);
-      count++;
-    }
+let count = 0;
+for (const name of RELEASE_FILES) {
+  const src = path.join(DIST, name);
+  if (!fs.existsSync(src)) {
+    console.error(`Missing release file in dist/: ${name}. Run "npm run build" first.`);
+    process.exit(1);
   }
-  return count;
+  const dest = path.join(targetDir, name);
+  const s = fs.statSync(src);
+  if (fs.existsSync(dest)) {
+    const d = fs.statSync(dest);
+    if (d.size === s.size && Math.floor(d.mtimeMs) === Math.floor(s.mtimeMs)) continue;
+  }
+  fs.copyFileSync(src, dest);
+  fs.utimesSync(dest, s.atime, s.mtime);
+  count++;
 }
 
-const copied = copyRecursive(DIST, targetDir);
-console.log(`Deployed ${MANIFEST.id} to ${targetDir} (${copied} file(s) updated).`);
+console.log(`Deployed ${MANIFEST.id} (${RELEASE_FILES.join(', ')}) to ${targetDir} (${count} file(s) updated).`);
 console.log('Reload Obsidian (or disable/re-enable the plugin) to pick up changes.');

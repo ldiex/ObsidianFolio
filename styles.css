@@ -1,4 +1,4 @@
-/* Scoped styles for ObsidianFolio Reader inside `.folio-book-root`.
+/* Scoped styles for Folio Book Reader inside `.folio-book-root`.
    Never touches Obsidian's global html/body/* rules. */
 
 .workspace-leaf-content .view-content.folio-book-root,
@@ -13,6 +13,7 @@
   position: relative;
   width: 100%;
   height: 100%;
+  padding: 0;
   overflow: hidden;
   background: var(--bg);
   color: var(--fg);
@@ -39,6 +40,26 @@
   height: 100%;
   display: block;
   touch-action: none;
+}
+
+.folio-book-root .folio-cursor-none {
+  cursor: none;
+}
+
+.folio-book-root .folio-cursor-crosshair {
+  cursor: crosshair;
+}
+
+.folio-math-sandbox {
+  position: fixed;
+  left: -10000px;
+  top: -10000px;
+  width: 1200px;
+  height: 800px;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
 }
 
 .folio-book-root canvas.held {
@@ -157,6 +178,12 @@
   display: block;
 }
 
+.folio-book-root .folio-ib-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .folio-book-root .folio-light-time {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -186,6 +213,14 @@
   border-radius: 50%;
   display: inline-block;
   border: 1px solid rgba(0, 0, 0, 0.22);
+}
+
+.folio-book-root .folio-swatch-yellow {
+  background: #f4e400;
+}
+
+.folio-book-root .folio-swatch-pink {
+  background: #ff5fa8;
 }
 
 /* Search bar */
@@ -238,12 +273,15 @@
 }
 
 .folio-book-root .folio-light-pop {
+  top: 52px;
+  right: 12px;
   width: 268px;
   max-height: calc(100% - 80px);
   overflow-y: auto;
 }
 
 .folio-book-root .folio-goto-pop {
+  bottom: 84px;
   width: 240px;
 }
 
@@ -431,6 +469,7 @@
   padding: 0;
   border-radius: 50%;
   border: 2px solid transparent;
+  background: var(--folio-swatch);
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
   cursor: pointer;
 }
@@ -530,6 +569,14 @@
   align-self: stretch;
   border-radius: 2px;
   flex-shrink: 0;
+}
+
+.folio-book-root .folio-hl-yellow {
+  background: #f4e400;
+}
+
+.folio-book-root .folio-hl-pink {
+  background: #ff5fa8;
 }
 
 .folio-book-root .folio-item-meta {

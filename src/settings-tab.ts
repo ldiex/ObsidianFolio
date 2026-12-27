@@ -1,11 +1,11 @@
 import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
-import { PAPER_TYPES, PAPER_ORDER } from '../folio/js/paper.js';
-import type ObsidianFolioPlugin from './main';
+import { PAPER_TYPES, PAPER_ORDER } from '@folio/paper';
+import type FolioBookReaderPlugin from './main';
 import { clearPdfCache, saveSettingsState } from './plugin-store';
 import type { BindingKind, WallTheme, WikiLinkMode } from './types';
 
 const STYLE_OPTIONS: Record<string, string> = {
-  auto: 'Auto (Handbook for Obsidian notes)',
+  auto: 'Auto (Handbook for Markdown notes)',
   handbook: 'Handbook',
   novel: 'Novel',
   essay: 'Essay',
@@ -16,9 +16,9 @@ const STYLE_OPTIONS: Record<string, string> = {
 };
 
 export class FolioSettingTab extends PluginSettingTab {
-  plugin: ObsidianFolioPlugin;
+  plugin: FolioBookReaderPlugin;
 
-  constructor(app: App, plugin: ObsidianFolioPlugin) {
+  constructor(app: App, plugin: FolioBookReaderPlugin) {
     super(app, plugin);
     this.plugin = plugin;
   }
@@ -28,7 +28,7 @@ export class FolioSettingTab extends PluginSettingTab {
     containerEl.empty();
     const s = this.plugin.settings;
 
-    containerEl.createEl('h2', { text: 'ObsidianFolio Reader' });
+    new Setting(containerEl).setName('Appearance').setHeading();
 
     new Setting(containerEl)
       .setName('Default book style')
@@ -87,11 +87,25 @@ export class FolioSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
+      .setName('Stronger show-through')
+      .setDesc('Show more of the reverse side print through each sheet.')
+      .addToggle((tg) => {
+        tg.setValue(!!s.strongThrough).onChange(async (val) => {
+          s.strongThrough = val;
+          saveSettingsState({ strongThrough: val });
+          this.plugin.applySettingsToActiveView();
+          await this.plugin.flushAll();
+        });
+      });
+
+    new Setting(containerEl).setName('Behavior').setHeading();
+
+    new Setting(containerEl)
       .setName('Wikilink click behavior')
-      .setDesc('What happens when you Ctrl/Cmd+Click a [[wikilink]] inside the physical book.')
+      .setDesc('What happens when you Ctrl/Cmd+click a [[wikilink]] inside the physical book.')
       .addDropdown((dd) => {
         dd.addOption('book', 'Open in physical book view');
-        dd.addOption('markdown', 'Open in Obsidian Markdown editor');
+        dd.addOption('markdown', 'Open in Markdown editor');
         dd.setValue(s.wikiLinkMode || 'book').onChange(async (val) => {
           s.wikiLinkMode = val as WikiLinkMode;
           saveSettingsState({ wikiLinkMode: s.wikiLinkMode });
@@ -116,7 +130,6 @@ export class FolioSettingTab extends PluginSettingTab {
       .addSlider((sl) => {
         sl.setLimits(400, 4000, 200)
           .setValue(s.modifyDebounceMs || 1200)
-          .setDynamicTooltip()
           .onChange(async (val) => {
             s.modifyDebounceMs = val;
             saveSettingsState({ modifyDebounceMs: val });
@@ -124,17 +137,7 @@ export class FolioSettingTab extends PluginSettingTab {
           });
       });
 
-    new Setting(containerEl)
-      .setName('Stronger show-through')
-      .setDesc('Show more of the reverse side print through each sheet.')
-      .addToggle((tg) => {
-        tg.setValue(!!s.strongThrough).onChange(async (val) => {
-          s.strongThrough = val;
-          saveSettingsState({ strongThrough: val });
-          this.plugin.applySettingsToActiveView();
-          await this.plugin.flushAll();
-        });
-      });
+    new Setting(containerEl).setName('Cache').setHeading();
 
     new Setting(containerEl)
       .setName('Clear cached PDFs')
@@ -142,7 +145,17 @@ export class FolioSettingTab extends PluginSettingTab {
       .addButton((btn) => {
         btn.setButtonText('Clear cache').onClick(async () => {
           await clearPdfCache();
-          new Notice('ObsidianFolio PDF cache cleared.');
+          new Notice('PDF cache cleared.');
+        });
+      });
+
+    new Setting(containerEl)
+      .setName('Clear downloaded font and paper cache')
+      .setDesc('Remove optional paper textures and font packs downloaded on demand. They will be re-downloaded when needed.')
+      .addButton((btn) => {
+        btn.setButtonText('Clear asset cache').onClick(async () => {
+          await this.plugin.clearAssetCache();
+          new Notice('Downloaded font and paper cache cleared.');
         });
       });
   }

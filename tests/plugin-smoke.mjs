@@ -1,9 +1,8 @@
-// Automated smoke tests for the standalone ObsidianFolio Reader Obsidian plugin.
+// Automated smoke tests for the standalone Folio Book Reader Obsidian plugin.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import Module, { createRequire } from 'node:module';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -12,42 +11,39 @@ const ENGINE_ROOT = path.join(PLUGIN_ROOT, 'folio');
 const DIST = path.join(PLUGIN_ROOT, 'dist');
 const TYPE_DIR = path.join(ENGINE_ROOT, 'assets', 'type');
 
-// ------------------------------------------------------------------ 1. Build artifacts
-console.log('1. Checking dist/ build artifacts...');
-const requiredFiles = [
-  'main.js',
-  'typeset.worker.js',
-  'manifest.json',
-  'styles.css',
-  'pdf.worker.min.mjs',
-  'vendor/mathjax/tex-svg-full.js',
-  'vendor/mermaid/mermaid.min.js',
-  'assets/bindings/cloth.webp',
-  'assets/bindings/leather.webp',
-  'assets/book/edges.webp',
-  'assets/paper/wove.webp',
-  'assets/type/han.txt',
-  'fonts/folio-serif.woff2',
-];
-for (const rel of requiredFiles) {
-  const full = path.join(DIST, rel);
-  assert.ok(fs.existsSync(full), `Missing build artifact: ${rel}`);
-  assert.ok(fs.statSync(full).size > 0, `Empty build artifact: ${rel}`);
+// ------------------------------------------------------------------ 1. Pure 3-file build artifacts & metadata
+console.log('1. Checking dist/ pure 3-file release artifacts...');
+const distEntries = fs.readdirSync(DIST).sort();
+assert.deepEqual(distEntries, ['main.js', 'manifest.json', 'styles.css'], `dist/ must contain only the 3 release files, got: ${distEntries.join(', ')}`);
+
+for (const name of distEntries) {
+  const full = path.join(DIST, name);
+  assert.ok(fs.statSync(full).size > 0, `Empty build artifact: ${name}`);
 }
+
 const manifest = JSON.parse(fs.readFileSync(path.join(DIST, 'manifest.json'), 'utf8'));
-assert.equal(manifest.id, 'obsidian-folio-reader');
+assert.equal(manifest.id, 'folio-book-reader');
+assert.equal(manifest.name, 'Folio Book Reader');
+assert.equal(manifest.author, 'ldiex');
+assert.equal(manifest.authorUrl, 'https://github.com/ldiex');
 assert.equal(manifest.isDesktopOnly, true);
 assert.ok(manifest.minAppVersion);
 
-// ------------------------------------------------------------------ 2. Worker syntax & self-containment
-console.log('2. Checking dist/typeset.worker.js syntax...');
-const workerSrc = fs.readFileSync(path.join(DIST, 'typeset.worker.js'), 'utf8');
-assert.ok(workerSrc.length > 10000, 'typeset.worker.js unexpectedly small');
-assert.ok(!/^\s*(?:import|export)\s/m.test(workerSrc), 'typeset.worker.js must be classic IIFE without top-level import/export');
-new vm.Script(workerSrc, { filename: 'typeset.worker.js' });
+const versions = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'versions.json'), 'utf8'));
+assert.equal(versions[manifest.version], manifest.minAppVersion, 'versions.json must map manifest.version to manifest.minAppVersion');
+
+// ------------------------------------------------------------------ 2. Inspect main.js compliance assertions
+console.log('2. Checking dist/main.js bundle size and compliance...');
+const mainSrc = fs.readFileSync(path.join(DIST, 'main.js'), 'utf8');
+const mainSizeMb = Buffer.byteLength(mainSrc, 'utf8') / (1024 * 1024);
+console.log(`   dist/main.js size: ${mainSizeMb.toFixed(2)} MB`);
+assert.ok(mainSizeMb > 5 && mainSizeMb < 15, `Unexpected dist/main.js size: ${mainSizeMb.toFixed(2)} MB`);
+assert.ok(!mainSrc.includes('folio-swatch-dot" style='), 'Found legacy inline innerHTML swatch markup in main.js');
+assert.ok(!mainSrc.includes('folio-loading-card"><div'), 'Found legacy inline innerHTML loading markup in main.js');
+assert.ok(mainSrc.includes('https://raw.githubusercontent.com/ldiex/ObsidianFolio/main/folio/'), 'Missing GitHub raw base URL for on-demand assets');
 
 // ------------------------------------------------------------------ 3. Load dist/main.js with mocked 'obsidian'
-console.log('3. Testing ObsidianFolioPlugin load/onload/onunload lifecycle...');
+console.log('3. Testing FolioBookReaderPlugin load/onload/onunload lifecycle...');
 class MockTFile {
   constructor(p) {
     this.path = p;
@@ -75,7 +71,7 @@ class MockPlugin {
   addSettingTab(tab) { this.settingTabs.push(tab); }
 }
 class MockItemView {
-  constructor(leaf) { this.leaf = leaf; this.contentEl = { empty() {}, style: {} }; }
+  constructor(leaf) { this.leaf = leaf; this.contentEl = { empty() {}, addClass() {} }; }
   addAction() { return { setAttribute() {} }; }
   async setState() {}
 }
@@ -86,6 +82,7 @@ class MockPluginSettingTab {
 class MockSetting {
   setName() { return this; }
   setDesc() { return this; }
+  setHeading() { return this; }
   addDropdown() { return this; }
   addToggle() { return this; }
   addSlider() { return this; }
@@ -101,6 +98,9 @@ const mockObsidian = {
   Setting: MockSetting,
   Notice: MockNotice,
   TFile: MockTFile,
+  setIcon: () => {},
+  loadMermaid: async () => ({ render: async () => ({ svg: '<svg viewBox="0 0 100 50"></svg>' }) }),
+  requestUrl: async () => ({ status: 404, arrayBuffer: new ArrayBuffer(0) }),
   normalizePath: (p) => String(p || '').replace(/\\/g, '/').replace(/\/+/g, '/'),
 };
 
@@ -125,24 +125,31 @@ const mockApp = {
     getName: () => 'TestVault',
     on: () => ({}),
     getAbstractFileByPath: () => null,
-    adapter: { getResourcePath: (p) => `app://local/${p}`, readBinary: async () => new ArrayBuffer(0) },
+    adapter: {
+      exists: async () => false,
+      mkdir: async () => {},
+      rmdir: async () => {},
+      writeBinary: async () => {},
+      getResourcePath: (p) => `app://local/${p}`,
+      readBinary: async () => new ArrayBuffer(0),
+    },
   },
   metadataCache: { getFirstLinkpathDest: () => null },
   workspace: {
-    activeLeaf: null,
     on: () => ({}),
     onLayoutReady: (cb) => cb(),
     getActiveFile: () => null,
+    getActiveViewOfType: () => null,
     getLeavesOfType: () => [],
     getLeaf: () => ({ setViewState: async () => {}, openFile: async () => {}, view: null }),
-    revealLeaf: () => {},
+    revealLeaf: async () => {},
   },
 };
 
 const instance = new PluginClass(mockApp, manifest);
 await instance.onload();
 assert.equal(instance.views.length, 1, 'Expected 1 registered view');
-assert.equal(instance.views[0].type, 'obsidian-folio-book-view');
+assert.equal(instance.views[0].type, 'folio-book-reader-view');
 assert.ok(instance.commands.length >= 3, 'Expected >= 3 registered commands');
 assert.equal(instance.ribbons.length, 1, 'Expected 1 ribbon icon');
 assert.equal(instance.settingTabs.length, 1, 'Expected 1 setting tab');

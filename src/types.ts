@@ -2,6 +2,19 @@ export type WallTheme = 'light' | 'dark' | 'color';
 export type BindingKind = 'cloth' | 'leather';
 export type WikiLinkMode = 'book' | 'markdown';
 
+export interface InkStroke {
+  tool: string;
+  pts: number[];
+  w: number;
+  c?: number[];
+  a?: number;
+  tip?: 'round' | 'chisel';
+  wf?: number[];
+  gf?: number[];
+  g?: string;
+  t?: string;
+}
+
 export interface PaperSettings {
   type: string;
   gsm?: number;
@@ -64,6 +77,31 @@ export interface BookObsidianInfo {
   relPaths?: string[];
 }
 
+export type BookChoiceValue = string | number | boolean | undefined;
+export type BookChoice = Record<string, BookChoiceValue>;
+
+export interface NoteBookTextInfo {
+  kind: string;
+  title: string;
+  subtitle?: string;
+  author?: string;
+  year?: number;
+  lang?: string;
+  suits?: string[];
+  best?: string;
+  notes?: number;
+  tags?: string[];
+  aliases?: string[];
+  links?: string[];
+  preferStyle?: string;
+  style: string;
+  choice: BookChoice;
+  front: number;
+  typesetV: number;
+  sheet?: PaperSettings;
+  at?: Record<number, [number, number]>;
+}
+
 export interface NoteBookMeta {
   id: string;
   title: string;
@@ -90,42 +128,24 @@ export interface NoteBookMeta {
   outline?: BookOutlineItem[];
   tags?: string[];
   aliases?: string[];
+  section?: string;
   pageTone?: string;
   toneV?: number;
   inner?: number;
-  nums?: Record<string, any>;
+  nums?: Record<string, unknown>;
   handled?: string;
   turns?: number;
-  text: {
-    kind: string;
-    title: string;
-    subtitle?: string;
-    author?: string;
-    year?: number;
-    lang?: string;
-    suits?: string[];
-    best?: string;
-    notes?: number;
-    tags?: string[];
-    aliases?: string[];
-    links?: string[];
-    preferStyle?: string;
-    style: string;
-    choice: Record<string, any>;
-    front: number;
-    typesetV: number;
-    sheet?: Record<string, any>;
-    at?: Record<number, [number, number]>;
-  };
+  text: NoteBookTextInfo;
   obsidian: BookObsidianInfo;
 }
 
 export interface FolioPersistedData {
   settings: FolioPluginSettings;
   notes: Record<string, NoteBookMeta>;
-  marks: Record<string, Record<string, any[]>>;
-  lighting?: Record<string, any> | null;
-  inkSettings?: Record<string, any> | null;
+  marks: Record<string, Record<string, InkStroke[]>>;
+  prefs?: Record<string, string>;
+  lighting?: Record<string, unknown> | null;
+  inkSettings?: Record<string, unknown> | null;
 }
 
 export interface LinkHistoryItem {

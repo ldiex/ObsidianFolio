@@ -8,7 +8,7 @@
 // dips a tenth of a millimetre, and gold or copper foil (told by its colour) is metal.
 
 import * as THREE from 'three';
-import { assetUrl } from './env.js';
+import { assetUrl, getPref, setPref } from './env.js';
 import { COMMON } from './bookmats.js';
 import { RUB_GLSL, scuffs, SCUFF_CM, YEARS_GLSL } from './years.js';
 import { roomUniforms, ROOM_GLSL } from './room.js';
@@ -24,19 +24,11 @@ export const bindingKind = (look) => (look && BINDINGS[look.material] ? look.mat
 
 /** What new books are bound in (the last "use for all books" choice). */
 export function defaultBinding() {
-  try {
-    const k = localStorage.getItem('folio.binding');
-    return BINDINGS[k] ? k : 'cloth';
-  } catch {
-    return 'cloth';
-  }
+  const k = getPref('folio.binding');
+  return BINDINGS[k] ? k : 'cloth';
 }
 export function setDefaultBinding(kind) {
-  try {
-    localStorage.setItem('folio.binding', kind);
-  } catch {
-    /* not remembered */
-  }
+  setPref('folio.binding', kind);
 }
 
 // ------------------------------------------------------------------ the surfaces

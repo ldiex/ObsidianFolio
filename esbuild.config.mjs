@@ -19,6 +19,10 @@ const folioResolvePlugin = {
       path: THREE_PATH,
     }));
 
+    build.onResolve({ filter: /^@folio\// }, (args) => ({
+      path: path.resolve(ROOT, 'js', `${args.path.slice('@folio/'.length)}.js`),
+    }));
+
     build.onResolve({ filter: /store\.js$/ }, (args) => {
       if (!args.resolveDir) return null;
       const target = path.resolve(args.resolveDir, args.path).toLowerCase();
@@ -46,59 +50,121 @@ const EXTERNALS = [
   '@lezer/lr',
 ];
 
-function copyFileIfChanged(src, dest) {
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  const srcStat = fs.statSync(src);
-  if (fs.existsSync(dest)) {
-    const destStat = fs.statSync(dest);
-    if (destStat.size === srcStat.size && Math.floor(destStat.mtimeMs) === Math.floor(srcStat.mtimeMs)) {
-      return false;
-    }
+function collectCoreAssetPaths() {
+  const rels = [
+    'assets/paper/wove.webp',
+    'assets/bindings/cloth.webp',
+    'assets/bindings/leather.webp',
+    'assets/book/edges.webp',
+    'assets/type/han.txt',
+    'assets/type/hyph-en.txt',
+    'assets/type/libertinus-r.bin',
+    'assets/type/libertinus-i.bin',
+    'assets/type/libertinus-b.bin',
+    'assets/type/inter-h.bin',
+    'assets/type/courier-r.bin',
+    'assets/type/courier-b.bin',
+  ];
+
+  for (let i = 0; i <= 8; i++) {
+    rels.push(`assets/type/song-${i}.bin`);
   }
-  fs.copyFileSync(src, dest);
-  fs.utimesSync(dest, srcStat.atime, srcStat.mtime);
-  return true;
+
+  for (const name of fs.readdirSync(path.join(ROOT, 'assets/light')).sort()) {
+    if (name.endsWith('.webp')) rels.push(`assets/light/${name}`);
+  }
+  for (const name of fs.readdirSync(path.join(ROOT, 'fonts')).sort()) {
+    if (name.endsWith('.woff2')) rels.push(`fonts/${name}`);
+  }
+
+  return rels;
 }
 
-function copyDirIfChanged(srcDir, destDir, filter = null) {
-  if (!fs.existsSync(srcDir)) return 0;
-  let copied = 0;
-  for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    const src = path.join(srcDir, ent.name);
-    const dest = path.join(destDir, ent.name);
-    if (ent.isDirectory()) {
-      copied += copyDirIfChanged(src, dest, filter);
-    } else if (!filter || filter(ent.name, src)) {
-      if (copyFileIfChanged(src, dest)) copied++;
+function buildCoreAssetsMap() {
+  const out = {};
+  for (const rel of collectCoreAssetPaths()) {
+    const full = path.join(ROOT, rel);
+    if (!fs.existsSync(full)) {
+      throw new Error(`Missing core asset required for 3-file bundle: ${rel}`);
     }
+    out[rel] = fs.readFileSync(full).toString('base64');
   }
-  return copied;
+  return out;
 }
 
-function syncStaticAssets() {
+const workerBuildOptions = {
+  entryPoints: [path.join(__dirname, 'src/typeset-worker.ts')],
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2022',
+  write: false,
+  plugins: [folioResolvePlugin],
+  sourcemap: false,
+  minify: prod,
+  treeShaking: true,
+  logLevel: 'info',
+};
+
+const pdfWorkerCode = fs.readFileSync(path.join(ROOT, 'vendor/pdfjs/pdf.worker.min.mjs'), 'utf8');
+const mathJaxCode = fs.readFileSync(path.join(ROOT, 'vendor/mathjax/tex-svg-full.js'), 'utf8');
+const coreAssetsMap = buildCoreAssetsMap();
+
+let latestWorkerCode = '';
+
+async function compileWorkerCode() {
+  const result = await esbuild.build(workerBuildOptions);
+  latestWorkerCode = result.outputFiles[0].text;
+}
+
+const VIRTUAL_NS = 'folio-virtual';
+const folioVirtualAssetsPlugin = {
+  name: 'folio-virtual-assets',
+  setup(build) {
+    build.onStart(async () => {
+      await compileWorkerCode();
+    });
+
+    build.onResolve(
+      { filter: /^virtual:folio-(?:typeset-worker|pdf-worker|mathjax-svg|core-assets)$/ },
+      (args) => ({ path: args.path, namespace: VIRTUAL_NS }),
+    );
+
+    build.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, (args) => {
+      if (args.path === 'virtual:folio-typeset-worker') {
+        return { contents: latestWorkerCode, loader: 'text' };
+      }
+      if (args.path === 'virtual:folio-pdf-worker') {
+        return { contents: pdfWorkerCode, loader: 'text' };
+      }
+      if (args.path === 'virtual:folio-mathjax-svg') {
+        return { contents: mathJaxCode, loader: 'text' };
+      }
+      if (args.path === 'virtual:folio-core-assets') {
+        return { contents: JSON.stringify(coreAssetsMap), loader: 'json' };
+      }
+      return null;
+    });
+  },
+};
+
+function syncReleaseFiles() {
   fs.mkdirSync(DIST, { recursive: true });
-  let count = 0;
-  const manifestSrc = path.join(__dirname, 'manifest.json');
-  if (fs.existsSync(manifestSrc) && copyFileIfChanged(manifestSrc, path.join(DIST, 'manifest.json'))) count++;
-  const cssSrc = path.join(__dirname, 'styles.css');
-  if (fs.existsSync(cssSrc) && copyFileIfChanged(cssSrc, path.join(DIST, 'styles.css'))) count++;
-
-  // pdf.js worker & resources
-  if (copyFileIfChanged(path.join(ROOT, 'vendor/pdfjs/pdf.worker.min.mjs'), path.join(DIST, 'pdf.worker.min.mjs'))) count++;
-  count += copyDirIfChanged(path.join(ROOT, 'vendor/pdfjs/cmaps'), path.join(DIST, 'vendor/pdfjs/cmaps'));
-  count += copyDirIfChanged(path.join(ROOT, 'vendor/pdfjs/standard_fonts'), path.join(DIST, 'vendor/pdfjs/standard_fonts'));
-
-  // isolated MathJax & Mermaid bundles
-  if (copyFileIfChanged(path.join(ROOT, 'vendor/mathjax/tex-svg-full.js'), path.join(DIST, 'vendor/mathjax/tex-svg-full.js'))) count++;
-  if (copyFileIfChanged(path.join(ROOT, 'vendor/mermaid/mermaid.min.js'), path.join(DIST, 'vendor/mermaid/mermaid.min.js'))) count++;
-
-  // physical textures, paper maps, lighting sprites, UI strips, and embedded typesetter fonts
-  for (const sub of ['bindings', 'book', 'light', 'paper', 'type']) {
-    count += copyDirIfChanged(path.join(ROOT, 'assets', sub), path.join(DIST, 'assets', sub));
+  for (const name of ['manifest.json', 'styles.css']) {
+    const src = path.join(__dirname, name);
+    const dest = path.join(DIST, name);
+    fs.copyFileSync(src, dest);
   }
-  count += copyDirIfChanged(path.join(ROOT, 'fonts'), path.join(DIST, 'fonts'), (name) => name.endsWith('.woff2'));
+}
 
-  return count;
+function cleanDistForThreeFiles() {
+  fs.mkdirSync(DIST, { recursive: true });
+  const keep = new Set(['main.js', 'manifest.json', 'styles.css']);
+  for (const ent of fs.readdirSync(DIST, { withFileTypes: true })) {
+    if (!keep.has(ent.name)) {
+      fs.rmSync(path.join(DIST, ent.name), { recursive: true, force: true });
+    }
+  }
 }
 
 const mainOptions = {
@@ -109,7 +175,7 @@ const mainOptions = {
   target: 'es2022',
   outfile: path.join(DIST, 'main.js'),
   external: EXTERNALS,
-  plugins: [folioResolvePlugin],
+  plugins: [folioResolvePlugin, folioVirtualAssetsPlugin],
   sourcemap: prod ? false : 'inline',
   minify: prod,
   treeShaking: true,
@@ -119,30 +185,17 @@ const mainOptions = {
   },
 };
 
-const workerOptions = {
-  entryPoints: [path.join(__dirname, 'src/typeset-worker.ts')],
-  bundle: true,
-  format: 'iife',
-  platform: 'browser',
-  target: 'es2022',
-  outfile: path.join(DIST, 'typeset.worker.js'),
-  plugins: [folioResolvePlugin],
-  sourcemap: prod ? false : 'inline',
-  minify: prod,
-  treeShaking: true,
-  logLevel: 'info',
-};
-
 if (prod) {
-  await Promise.all([esbuild.build(mainOptions), esbuild.build(workerOptions)]);
-  const copied = syncStaticAssets();
-  console.log(`Production build complete. Synced ${copied} static file(s) to dist/.`);
+  cleanDistForThreeFiles();
+  await esbuild.build(mainOptions);
+  syncReleaseFiles();
+  cleanDistForThreeFiles();
+  const files = fs.readdirSync(DIST).sort();
+  console.log(`Production build complete. dist/ contains ${files.length} file(s): ${files.join(', ')}`);
 } else {
-  const [mainCtx, workerCtx] = await Promise.all([
-    esbuild.context(mainOptions),
-    esbuild.context(workerOptions),
-  ]);
-  const copied = syncStaticAssets();
-  console.log(`Watching... (synced ${copied} static file(s) to dist/)`);
-  await Promise.all([mainCtx.watch(), workerCtx.watch()]);
+  cleanDistForThreeFiles();
+  syncReleaseFiles();
+  const mainCtx = await esbuild.context(mainOptions);
+  console.log('Watching... (3-file mode: main.js, manifest.json, styles.css)');
+  await mainCtx.watch();
 }

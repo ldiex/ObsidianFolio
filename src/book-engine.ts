@@ -1,33 +1,42 @@
 // Single-note 3D physical book engine for Obsidian.
-// Hosts ObsidianFolio's Reader, Lighting, LampShow, PaperMaps, Loupe, and Palette
+// Hosts the Reader, Lighting, LampShow, PaperMaps, Loupe, and Palette
 // inside a scoped DOM container with ResizeObserver, canvas-local pointer normalization,
 // Obsidian wikilink routing, debounced live reload, and complete WebGL disposal.
 
 import { TFile, type App } from 'obsidian';
 import * as THREE from 'three';
-import { clamp } from '../folio/js/anim.js';
-import { loadBindings, resetBindings, setDefaultBinding } from '../folio/js/binding.js';
-import { ageBookMaterials, bookDims, makeBookMaterials, restyleBookMaterials } from '../folio/js/book3d.js';
-import { edgesPicture } from '../folio/js/bookmats.js';
-import { setLinkHandler, setPaletteHost } from '../folio/js/env.js';
-import { LampShow } from '../folio/js/lampshow.js';
-import { fromOf } from '../folio/js/leaves.js';
-import { Lighting } from '../folio/js/lighting.js';
-import { Loupe } from '../folio/js/loupe.js';
-import { Palette, WALLS } from '../folio/js/palette.js';
-import { fromType, reliefOf, resolvePaper } from '../folio/js/paper.js';
-import { PaperMaps } from '../folio/js/papermaps.js';
-import { Reader } from '../folio/js/reader.js';
-const SHELF_Z = -36;
-import { coverArt, spineArt } from '../folio/js/stamping.js';
-import { coverPicture, luminance, printedTexture } from '../folio/js/textures.js';
-import { matchOutlinePage, parseWikiUrl } from '../folio/js/type/obsidian.js';
-import { resetScuffs, seedOf } from '../folio/js/years.js';
+import { clamp } from '@folio/anim';
+import { loadBindings, resetBindings, setDefaultBinding } from '@folio/binding';
+import { ageBookMaterials, bookDims, makeBookMaterials, restyleBookMaterials } from '@folio/book3d';
+import { edgesPicture } from '@folio/bookmats';
+import { setLinkHandler, setPaletteHost, type LinkDescription } from '@folio/env';
+import { LampShow } from '@folio/lampshow';
+import { fromOf } from '@folio/leaves';
+import { Lighting } from '@folio/lighting';
+import { Loupe } from '@folio/loupe';
+import { Palette, WALLS } from '@folio/palette';
+import { fromType, reliefOf, resolvePaper, type ResolvedPaper } from '@folio/paper';
+import { PaperMaps } from '@folio/papermaps';
+import { Reader, type LampFrame, type LocalizedPointerEvent, type ReaderBookEntry } from '@folio/reader';
+import { coverArt, spineArt } from '@folio/stamping';
+import { coverPicture, luminance, printedTexture } from '@folio/textures';
+import { matchOutlinePage, parseWikiUrl } from '@folio/type/obsidian';
+import { resetScuffs, seedOf } from '@folio/years';
 import { BookUI } from './book-ui';
 import { compileNoteToBook } from './note-compiler';
 import * as store from './plugin-store';
-import type { BindingKind, FolioPluginSettings, LinkHistoryItem, NoteBookMeta, OpenNoteOptions, PaperSettings, WallTheme } from './types';
+import type {
+  BindingKind,
+  BookChoice,
+  FolioPluginSettings,
+  LinkHistoryItem,
+  NoteBookMeta,
+  OpenNoteOptions,
+  PaperSettings,
+  WallTheme,
+} from './types';
 
+const SHELF_Z = -36;
 const DEG = Math.PI / 180;
 const FOV = 18;
 const READING_KEYS = new Set([
@@ -50,20 +59,45 @@ const READING_KEYS = new Set([
   'CapsLock',
 ]);
 
-function disposeEntryAssets(entry: any): void {
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return 'Unknown error';
+  }
+}
+
+interface ShelfStub {
+  group: { visible: boolean };
+  entries: ReaderBookEntry[];
+  selected: number;
+  hiddenEntry: ReaderBookEntry | null;
+  openGap: number;
+  openGapWidth: number;
+  buildModel: (e: ReaderBookEntry) => void;
+  ensureCover: (e: ReaderBookEntry) => void;
+  syncPaper: (e: ReaderBookEntry | null, r?: ResolvedPaper) => void;
+  syncMarkers: () => void;
+  lampFrame: () => LampFrame;
+}
+
+function disposeEntryAssets(entry: ReaderBookEntry | null): void {
   if (!entry) return;
   if (entry.mats) {
-    for (const k of ['cover', 'back', 'cloth', 'endpaper', 'spine', 'headband', 'edge']) {
-      entry.mats[k]?.dispose?.();
+    const mats = entry.mats;
+    for (const mat of [mats.cover, mats.back, mats.cloth, mats.endpaper, mats.spine, mats.headband, mats.edge]) {
+      mat?.dispose();
     }
     entry.mats = null;
   }
   if (entry.tex?.spine) {
-    entry.tex.spine.dispose?.();
+    entry.tex.spine.dispose();
     entry.tex = null;
   }
   if (entry.coverTex) {
-    entry.coverTex.dispose?.();
+    entry.coverTex.dispose();
     entry.coverTex = null;
   }
   entry.coverState = 'none';
@@ -78,19 +112,24 @@ export class BookEngine {
   onOpenMarkdown?: (file: TFile) => void;
   onSettingsChanged?: (patch: Partial<FolioPluginSettings>) => void;
 
-  // Engine properties expected by ObsidianFolio Reader & subsystems
-  renderer!: any;
-  scene!: any;
-  camera!: any;
-  cameraBase: any = new THREE.Vector3(0, 0, 54);
-  palette!: any;
-  stage: any;
-  lamps!: any;
-  lighting!: any;
-  magnifier!: any;
-  shared!: { paper: any; edges: any };
-  shelf: any;
-  reader!: any;
+  // Engine properties expected by the Reader & subsystems
+  renderer!: THREE.WebGLRenderer;
+  scene!: THREE.Scene;
+  camera!: THREE.PerspectiveCamera;
+  cameraBase: THREE.Vector3 = new THREE.Vector3(0, 0, 54);
+  palette!: Palette;
+  stage!: {
+    stale: boolean;
+    strength: number;
+    uniforms: { under: { value: THREE.Vector3 } };
+    render: () => void;
+  };
+  lamps!: LampShow;
+  lighting!: Lighting;
+  magnifier!: Loupe;
+  shared!: { paper: PaperMaps; edges: THREE.Texture };
+  shelf!: ShelfStub;
+  reader!: Reader;
   ui!: BookUI;
   maxAniso = 4;
   w = 800;
@@ -111,20 +150,20 @@ export class BookEngine {
   libraryPaper: PaperSettings = { type: 'wove' };
   livingWear = false;
   strongThrough = false;
-  handledCache = new WeakMap<any, { src: string; bits: Uint8Array }>();
-  peek: any = null;
+  handledCache = new WeakMap<NoteBookMeta, { src: string; bits: Uint8Array }>();
+  peek: unknown = null;
 
   // Note state
   currentFile: TFile | null = null;
   currentMeta: NoteBookMeta | null = null;
   linkHistory: LinkHistoryItem[] = [];
-  private activeEntry: any = null;
+  private activeEntry: ReaderBookEntry | null = null;
   private lens: { id: number; dx: number; dy: number } | null = null;
   private rafId = 0;
   private destroyed = false;
   private ro: ResizeObserver | null = null;
-  private modifyTimer: ReturnType<typeof setTimeout> | null = null;
-  private turnSaveT: ReturnType<typeof setTimeout> | null = null;
+  private modifyTimer: number | null = null;
+  private turnSaveT: number | null = null;
   private turnSave: (() => void) | null = null;
   private openSeq = 0;
   private compiling = false;
@@ -153,15 +192,15 @@ export class BookEngine {
     this.strongThrough = !!opts.settings.strongThrough;
     this.isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
-    this.hostEl.classList.add('folio-book-root');
+    this.hostEl.addClass('folio-book-root');
     this.hostEl.dataset.theme = this.theme;
     this.hostEl.dataset.mode = 'reading';
     this.hostEl.tabIndex = -1;
 
-    this.canvas = document.createElement('canvas');
-    this.canvas.className = 'folio-stage';
-    this.canvas.setAttribute('aria-label', 'Physical book reader');
-    this.hostEl.appendChild(this.canvas);
+    this.canvas = this.hostEl.createEl('canvas', {
+      cls: 'folio-stage',
+      attr: { 'aria-label': 'Physical book reader' },
+    });
 
     this.initRenderer();
     this.initScene();
@@ -178,14 +217,14 @@ export class BookEngine {
     this.ui.setTheme(this.theme);
 
     setLinkHandler({
-      describeLink: (url: string, reader: any) => this.describeLink(url, reader),
-      openLink: (url: string, reader: any) => this.openLink(url, reader),
+      describeLink: (url: string, reader: Reader) => this.describeLink(url, reader),
+      openLink: (url: string, reader: Reader) => this.openLink(url, reader),
     });
 
     this.resize();
     this.bindInput();
     this.lastT = performance.now() / 1000;
-    this.rafId = requestAnimationFrame(this.loop);
+    this.rafId = window.requestAnimationFrame(this.loop);
   }
 
   get width(): number {
@@ -197,7 +236,7 @@ export class BookEngine {
   }
 
   private initRenderer(): void {
-    const r: any = new THREE.WebGLRenderer({
+    const r = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: true,
       alpha: true,
@@ -229,7 +268,7 @@ export class BookEngine {
       stale: false,
       strength: 0,
       uniforms: { under: { value: new THREE.Vector3(1, 1, 1) } },
-      render() {},
+      render: () => {},
     };
 
     this.lamps = new LampShow(this);
@@ -237,34 +276,35 @@ export class BookEngine {
 
     const redraw = () => this.invalidate();
     const paper = new PaperMaps(this.renderer, { aniso: this.maxAniso, changed: redraw, relief: reliefOf });
-    loadBindings(this.renderer, redraw);
+    void loadBindings(this.renderer, redraw);
     this.shared = { paper, edges: edgesPicture(this.maxAniso, redraw) };
   }
 
   private initShelfStub(): void {
-    const engine = this;
+    const buildModel = (e: ReaderBookEntry) => {
+      if (e.model && e.mats) return;
+      const pr = this.paperFor(e.meta);
+      e.tex = { spine: spineArt(e.meta, e.look, e.d.arc, e.d.Hc, e.d.T + 0.35, this.maxAniso) };
+      e.mats = makeBookMaterials(e.look, e.tex, this.shared, e.d, pr);
+      e.model = { hurt: { wear: pr.wear, seed: seedOf(e.meta) } };
+      ageBookMaterials(e.mats, pr, seedOf(e.meta), e.d);
+    };
+
     this.shelf = {
       group: { visible: false },
-      entries: [] as any[],
+      entries: [],
       selected: 0,
-      hiddenEntry: null as any,
+      hiddenEntry: null,
       openGap: 0,
       openGapWidth: 0,
-      buildModel(e: any) {
-        if (e.model && e.mats) return;
-        const pr = engine.paperFor(e.meta);
-        e.tex = { spine: spineArt(e.meta, e.look, e.d.arc, e.d.Hc, e.d.T + 0.35, engine.maxAniso) };
-        e.mats = makeBookMaterials(e.look, e.tex, engine.shared, e.d, pr);
-        e.model = { hurt: { wear: pr.wear, seed: seedOf(e.meta) } };
-        ageBookMaterials(e.mats, pr, seedOf(e.meta), e.d);
-      },
-      ensureCover(e: any) {
+      buildModel,
+      ensureCover: (e: ReaderBookEntry) => {
         if (e.coverState !== 'none') return;
-        this.buildModel(e);
+        buildModel(e);
         e.coverState = 'loading';
-        const finish = (tex: any) => {
+        const finish = (tex: THREE.Texture) => {
           if (e.coverState !== 'loading' || !e.mats) {
-            tex?.dispose?.();
+            tex.dispose();
             return;
           }
           e.coverTex = tex;
@@ -275,19 +315,19 @@ export class BookEngine {
               e.mats.cover.uniforms.artPx.value.set(1 / img.width, 1 / img.height);
             }
           }
-          e.mats.cover.color.set(0xffffff);
+          e.mats.cover?.color.set(0xffffff);
           e.coverState = 'ready';
-          engine.invalidate();
+          this.invalidate();
         };
-        const typesetCover = () => finish(coverArt(e.meta, e.look, e.d.Wc, e.d.Hc, engine.maxAniso));
+        const typesetCover = () => finish(coverArt(e.meta, e.look, e.d.Wc, e.d.Hc, this.maxAniso));
         if (e.look?.coverMode === 'image') {
-          store
+          void store
             .getCover(e.meta.id)
             .then((blob) => (blob ? createImageBitmap(blob) : null))
             .then((img) => {
               if (img) {
-                finish(printedTexture(coverPicture(img, e.d.Wc / e.d.Hc), engine.maxAniso));
-                img.close && img.close();
+                finish(printedTexture(coverPicture(img, e.d.Wc / e.d.Hc), this.maxAniso));
+                img.close();
               } else {
                 typesetCover();
               }
@@ -297,28 +337,28 @@ export class BookEngine {
           typesetCover();
         }
       },
-      syncPaper(e: any, r?: any) {
+      syncPaper: (e: ReaderBookEntry | null, r?: ResolvedPaper) => {
         if (!e?.mats) return;
-        const pr = r || engine.paperFor(e.meta);
+        const pr = r || this.paperFor(e.meta);
         if (e.model) e.model.hurt = { wear: pr.wear, seed: seedOf(e.meta) };
         ageBookMaterials(e.mats, pr, seedOf(e.meta), e.d);
       },
-      syncMarkers() {},
-      lampFrame() {
-        if (engine.reader?.isOpen && engine.reader?.d) return engine.reader.lampFrame();
+      syncMarkers: () => {},
+      lampFrame: () => {
+        if (this.reader?.isOpen && this.reader?.d) return this.reader.lampFrame();
         return {
           M: new THREE.Matrix4(),
           s: 1,
           stand: new THREE.Vector3(0, 0, 1),
           center: new THREE.Vector3(),
-          foot: (_l: any, side: number) => new THREE.Vector3(side * 12, 12, 0),
-          aim: (_l: any, _s: number, v: any) => v.set(0, 0, -1),
+          foot: (_l: unknown, side: number) => new THREE.Vector3(side * 12, 12, 0),
+          aim: (_l: unknown, _s: number, v: THREE.Vector3) => v.set(0, 0, -1),
         };
       },
     };
   }
 
-  private createEntry(meta: NoteBookMeta): any {
+  private createEntry(meta: NoteBookMeta): ReaderBookEntry {
     const pr = this.paperFor(meta);
     const d = bookDims(meta.pages, meta.aspect, pr.calRel, fromOf(meta));
     const slot = new THREE.Group();
@@ -384,7 +424,7 @@ export class BookEngine {
   }
 
   repaint(): void {
-    loadBindings(this.renderer, () => this.invalidate());
+    void loadBindings(this.renderer, () => this.invalidate());
     this.shared.paper.restore();
     this.lighting.beams.restore();
     this.reader.repaint();
@@ -392,7 +432,7 @@ export class BookEngine {
   }
 
   // ------------------------------------------------------------------ paper, wear, theme
-  paperFor(meta: NoteBookMeta): any {
+  paperFor(meta: NoteBookMeta): ResolvedPaper {
     return resolvePaper(meta.paper || (meta.text && meta.text.sheet) || this.libraryPaper, {
       scanTone: meta.pageTone || null,
       lived: this.livingWear ? this.livedWear(meta) : 0,
@@ -420,7 +460,9 @@ export class BookEngine {
           const raw = atob(meta.handled);
           for (let i = 0; i < Math.min(n, raw.length); i++) bits[i] = raw.charCodeAt(i);
         }
-      } catch {}
+      } catch {
+        /* ignore malformed bitmask */
+      }
       c = { src: meta.handled || '', bits };
       this.handledCache.set(meta, c);
     }
@@ -434,12 +476,12 @@ export class BookEngine {
     const cache = this.handledCache.get(meta);
     if (cache) cache.src = meta.handled;
     meta.turns = (meta.turns || 0) + 1;
-    if (this.turnSaveT) clearTimeout(this.turnSaveT);
+    if (this.turnSaveT !== null) window.clearTimeout(this.turnSaveT);
     this.turnSave = () => {
       this.turnSave = null;
       store.putBook(meta).catch(() => {});
     };
-    this.turnSaveT = setTimeout(() => this.turnSave && this.turnSave(), 2000);
+    this.turnSaveT = window.setTimeout(() => this.turnSave && this.turnSave(), 2000);
   }
 
   setWall(theme: WallTheme): void {
@@ -544,9 +586,11 @@ export class BookEngine {
     this.magnifier.enabled = !this.magnifier.enabled;
     if (this.magnifier.enabled) {
       this.magnifier.point(this.width / 2, this.height / 2, true);
-      this.canvas.style.cursor = 'none';
+      this.canvas.toggleClass('folio-cursor-none', true);
+      this.canvas.toggleClass('folio-cursor-crosshair', false);
     } else {
-      this.canvas.style.cursor = this.reader.tool ? 'crosshair' : 'default';
+      this.canvas.toggleClass('folio-cursor-none', false);
+      this.canvas.toggleClass('folio-cursor-crosshair', !!this.reader.tool);
     }
     this.reader.onZoomSettled();
     this.ui.syncMagnifier(this.magnifier.enabled);
@@ -615,9 +659,9 @@ export class BookEngine {
       this.ui.syncBackButton(this.linkHistory.length);
       this.ui.syncStyleButton();
       this.invalidate();
-    } catch (err: any) {
-      console.error('ObsidianFolio: failed to open note', err);
-      this.ui.toast(`Failed to open note: ${err?.message || String(err)}`, 5000);
+    } catch (err: unknown) {
+      console.error('Folio Book Reader: failed to open note', err);
+      this.ui.toast(`Failed to open note: ${errorMessage(err)}`, 5000);
     } finally {
       if (seq === this.openSeq) {
         this.compiling = false;
@@ -627,7 +671,7 @@ export class BookEngine {
     }
   }
 
-  async retypesetChoice(choice: Record<string, any>, onStep?: (f: number) => void): Promise<void> {
+  async retypesetChoice(choice: BookChoice, onStep?: (f: number) => void): Promise<void> {
     if (!this.currentFile || !this.currentMeta || this.compiling) return;
     const file = this.currentFile;
     const reader = this.reader;
@@ -655,9 +699,9 @@ export class BookEngine {
       if (oldEntry && oldEntry !== nextEntry) disposeEntryAssets(oldEntry);
       this.ui.setBookTitle(meta.title || file.basename);
       this.invalidate();
-    } catch (err: any) {
-      console.error('ObsidianFolio: retypeset failed', err);
-      this.ui.toast(`Could not re-typeset: ${err?.message || String(err)}`, 4500);
+    } catch (err: unknown) {
+      console.error('Folio Book Reader: retypeset failed', err);
+      this.ui.toast(`Could not re-typeset: ${errorMessage(err)}`, 4500);
       if (wasReading && reader.held) {
         reader.held.remove();
         reader.held = null;
@@ -670,9 +714,9 @@ export class BookEngine {
   onFileModified(file: TFile): void {
     if (this.destroyed || !this.settings.autoReloadOnModify) return;
     if (!this.currentFile || this.currentFile.path !== file.path) return;
-    if (this.modifyTimer) clearTimeout(this.modifyTimer);
+    if (this.modifyTimer !== null) window.clearTimeout(this.modifyTimer);
     const delay = clamp(this.settings.modifyDebounceMs || 1200, 400, 6000);
-    this.modifyTimer = setTimeout(() => {
+    this.modifyTimer = window.setTimeout(() => {
       this.modifyTimer = null;
       if (this.destroyed || !this.currentFile || this.currentFile.path !== file.path || this.compiling) return;
       void this.reloadCurrentInPlace(file);
@@ -717,8 +761,8 @@ export class BookEngine {
       this.ui.setBookTitle(meta.title || file.basename);
       this.ui.toast('Updated from Markdown', 1600);
       this.invalidate();
-    } catch (err: any) {
-      console.warn('ObsidianFolio: live reload failed', err);
+    } catch (err: unknown) {
+      console.warn('Folio Book Reader: live reload failed', err);
       if (reader.held) {
         reader.held.remove();
         reader.held = null;
@@ -729,7 +773,7 @@ export class BookEngine {
   }
 
   // ------------------------------------------------------------------ Obsidian wikilinks
-  private describeLink(url: string, _reader: any): any {
+  private describeLink(url: string, _reader: Reader): LinkDescription {
     const wiki = parseWikiUrl(url);
     if (!wiki) return { kind: 'external', url };
     if (!wiki.target) {
@@ -774,7 +818,7 @@ export class BookEngine {
     };
   }
 
-  private openLink(url: string, reader: any): boolean {
+  private openLink(url: string, reader: Reader): boolean {
     const s = String(url || '').trim();
     const wiki = parseWikiUrl(s);
     if (wiki) {
@@ -824,7 +868,8 @@ export class BookEngine {
 
   goBackLink(): boolean {
     while (this.linkHistory.length) {
-      const prev = this.linkHistory.pop()!;
+      const prev = this.linkHistory.pop();
+      if (!prev) break;
       const file = this.obsidianApp.vault.getAbstractFileByPath(prev.path);
       if (file instanceof TFile) {
         void this.openNote(file, { atPage: prev.page, fromHistory: true });
@@ -841,11 +886,11 @@ export class BookEngine {
   }
 
   // ------------------------------------------------------------------ input & coordinate localization
-  private localizeEvent<T extends Event>(e: T): any {
+  private localizePointerEvent(e: PointerEvent): LocalizedPointerEvent {
     const rect = this.canvas.getBoundingClientRect();
     const ox = rect.left;
     const oy = rect.top;
-    const wrapSub = (sub: any) => ({
+    const wrapSub = (sub: PointerEvent): Partial<LocalizedPointerEvent> => ({
       clientX: sub.clientX - ox,
       clientY: sub.clientY - oy,
       pressure: sub.pressure,
@@ -859,34 +904,44 @@ export class BookEngine {
     });
     return {
       type: e.type,
-      pointerId: (e as any).pointerId,
-      pointerType: (e as any).pointerType,
-      button: (e as any).button,
-      buttons: (e as any).buttons,
-      clientX: (e as any).clientX - ox,
-      clientY: (e as any).clientY - oy,
-      ctrlKey: (e as any).ctrlKey,
-      metaKey: (e as any).metaKey,
-      shiftKey: (e as any).shiftKey,
-      altKey: (e as any).altKey,
-      pressure: (e as any).pressure,
-      altitudeAngle: (e as any).altitudeAngle,
-      tiltX: (e as any).tiltX,
-      tiltY: (e as any).tiltY,
-      width: (e as any).width,
-      height: (e as any).height,
-      deltaX: (e as any).deltaX,
-      deltaY: (e as any).deltaY,
-      deltaMode: (e as any).deltaMode,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      button: e.button,
+      buttons: e.buttons,
+      clientX: e.clientX - ox,
+      clientY: e.clientY - oy,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+      pressure: e.pressure,
+      altitudeAngle: e.altitudeAngle,
+      tiltX: e.tiltX,
+      tiltY: e.tiltY,
+      width: e.width,
+      height: e.height,
       timeStamp: e.timeStamp,
       getCoalescedEvents:
-        typeof (e as any).getCoalescedEvents === 'function'
-          ? () => (e as any).getCoalescedEvents().map(wrapSub)
-          : undefined,
+        typeof e.getCoalescedEvents === 'function' ? () => e.getCoalescedEvents().map(wrapSub) : undefined,
       getPredictedEvents:
-        typeof (e as any).getPredictedEvents === 'function'
-          ? () => (e as any).getPredictedEvents().map(wrapSub)
-          : undefined,
+        typeof e.getPredictedEvents === 'function' ? () => e.getPredictedEvents().map(wrapSub) : undefined,
+    };
+  }
+
+  private localizeWheelEvent(e: WheelEvent): LocalizedPointerEvent {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      type: e.type,
+      clientX: e.clientX - rect.left,
+      clientY: e.clientY - rect.top,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+      deltaX: e.deltaX,
+      deltaY: e.deltaY,
+      deltaMode: e.deltaMode,
+      timeStamp: e.timeStamp,
     };
   }
 
@@ -895,13 +950,15 @@ export class BookEngine {
       if (this.destroyed) return;
       this.hostEl.focus({ preventScroll: true });
       this.ui.closePopovers();
-      const loc = this.localizeEvent(e);
+      const loc = this.localizePointerEvent(e);
       if (this.magnifier.enabled && this.reader.isOpen) {
         if (this.magnifier.holds(loc.clientX, loc.clientY)) {
           this.lens = { id: e.pointerId, dx: this.magnifier.at.x - loc.clientX, dy: this.magnifier.at.y - loc.clientY };
           try {
             this.canvas.setPointerCapture(e.pointerId);
-          } catch {}
+          } catch {
+            /* ignore capture errors */
+          }
           return;
         }
         this.magnifier.point(loc.clientX, loc.clientY);
@@ -917,13 +974,15 @@ export class BookEngine {
       }
       try {
         this.canvas.setPointerCapture(e.pointerId);
-      } catch {}
+      } catch {
+        /* ignore capture errors */
+      }
       this.reader.pointerDown(loc);
     };
 
     const onPointerMove = (e: PointerEvent) => {
       if (this.destroyed) return;
-      const loc = this.localizeEvent(e);
+      const loc = this.localizePointerEvent(e);
       if (this.reader.isOpen && e.pointerType === 'mouse' && !e.buttons) {
         if (loc.clientY < 72 || loc.clientY > this.height - 96) {
           this.ui.pokeChrome();
@@ -950,15 +1009,17 @@ export class BookEngine {
       }
       try {
         this.canvas.releasePointerCapture(e.pointerId);
-      } catch {}
-      this.reader.pointerUp(this.localizeEvent(e));
+      } catch {
+        /* ignore capture errors */
+      }
+      this.reader.pointerUp(this.localizePointerEvent(e));
     };
 
     const onWheel = (e: WheelEvent) => {
       if (this.destroyed) return;
       e.preventDefault();
       e.stopPropagation();
-      this.reader.wheel(this.localizeEvent(e));
+      this.reader.wheel(this.localizeWheelEvent(e));
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1019,9 +1080,27 @@ export class BookEngine {
         e.preventDefault();
         return true;
       }
-      if (this.reader.key(e)) {
-        e.preventDefault();
-        return true;
+      if (this.reader.isOpen) {
+        if (this.reader.tool) {
+          this.reader.setTool(this.reader.tool);
+          e.preventDefault();
+          return true;
+        }
+        if (this.reader.picked) {
+          this.reader.dropPicked();
+          e.preventDefault();
+          return true;
+        }
+        if (this.reader.search) {
+          this.reader.endSearch();
+          e.preventDefault();
+          return true;
+        }
+        if (this.reader.zoomed) {
+          this.reader.home();
+          e.preventDefault();
+          return true;
+        }
       }
       return false;
     }
@@ -1061,8 +1140,8 @@ export class BookEngine {
   // ------------------------------------------------------------------ render loop
   private loop = (tms: number): void => {
     if (this.destroyed) return;
-    this.rafId = requestAnimationFrame(this.loop);
-    if (document.hidden) return;
+    this.rafId = window.requestAnimationFrame(this.loop);
+    if (activeDocument.hidden) return;
 
     const t = tms / 1000;
     const gap = t - this.lastT;
@@ -1128,8 +1207,8 @@ export class BookEngine {
   }
 
   saveNow(): void {
-    if (this.turnSaveT) {
-      clearTimeout(this.turnSaveT);
+    if (this.turnSaveT !== null) {
+      window.clearTimeout(this.turnSaveT);
       this.turnSaveT = null;
     }
     if (this.turnSave) this.turnSave();
@@ -1139,8 +1218,8 @@ export class BookEngine {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    if (this.rafId) cancelAnimationFrame(this.rafId);
-    if (this.modifyTimer) clearTimeout(this.modifyTimer);
+    if (this.rafId) window.cancelAnimationFrame(this.rafId);
+    if (this.modifyTimer !== null) window.clearTimeout(this.modifyTimer);
     this.saveNow();
 
     for (const off of this.boundHandlers) off();
@@ -1167,6 +1246,6 @@ export class BookEngine {
     this.ui?.dispose();
     this.renderer?.dispose();
     this.hostEl.empty();
-    this.hostEl.classList.remove('folio-book-root');
+    this.hostEl.removeClass('folio-book-root');
   }
 }

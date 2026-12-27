@@ -1,4 +1,4 @@
-# ObsidianFolio Reader
+# Folio Book Reader
 
 Read any Markdown note inside Obsidian as a realistic 3D physical book — with crisp print typesetting, textured paper, dynamic lighting, realistic page turns, bookmarks, and handwritten annotations.
 
@@ -33,11 +33,19 @@ While you keep editing the original Markdown file, the open book updates automat
 
 ## What It Supports
 
-- **Obsidian Markdown**: Local images, `![[Note#Heading]]` embeds, Callouts (`[!note]`, `[!tip]`, `[!warning]`, `[!danger]`, `[!abstract]`, `[!quote]`), monospace code blocks, LaTeX math (including Chinese characters inside formulas), Mermaid diagrams, `==highlights==`, `~~strikethrough~~`, task checkboxes, tables, footnotes, and `%%comments%%` (hidden).
+- **Obsidian Markdown**: Local images, `![[Note#Heading]]` embeds, Callouts (`[!note]`, `[!tip]`, `[!warning]`, `[!danger]`, `[!abstract]`, `[!quote]`), monospace code blocks, LaTeX math (including Chinese characters inside formulas), Mermaid diagrams (rendered with Obsidian's built-in Mermaid), `==highlights==`, `~~strikethrough~~`, task checkboxes, tables, footnotes, and `%%comments%%` (hidden).
 - **Wikilinks & Navigation**: Hold `Ctrl/Cmd` and click any `[[wikilink]]` or heading link to jump straight to that note or section inside the book (or open it in the Markdown editor — configurable in settings). Press `Alt+←` (`Ctrl/Cmd+[`) to return where you came from.
-- **Book Styles & Fonts**: Switch between 7 presets including **Handbook** (optimized for notes), Novel, Essay, Modern, Classic, Study, and Antique — plus historical and classical styles such as vertical **Song print** — along with 10 bundled Latin and Chinese fonts, text size, line spacing, and page width controls.
+- **Book Styles & Fonts**: Switch between 7 presets including **Handbook** (optimized for notes), Novel, Essay, Modern, Classic, Study, and Antique — plus historical and classical styles such as vertical **Song print** — along with 10 Latin and Chinese fonts, text size, line spacing, and page width controls.
 - **Paper, Binding & Lighting**: Choose from 7 paper stocks (Book Wove, Bright, Antique, Laid, Bible, Newsprint, Coated) with adjustable weight, tooth, sheen, shade, age, and wear; cloth or leather bindings in classic colors; 6 reading lights (Candle with timer, Oil lamp, Banker's lamp, Fireside, Sunny window, Rainy window); Dark Pages mode; and Plaster, Black, or Book Color walls.
 - **Reading Tools**: Contents, Bookmarks, and Highlights sidebar, in-book search, text selection copy/highlight, freehand pen/pencil/highlighter/eraser, magnifying loupe, and a return-to-reading-spot button when jumping around.
+
+---
+
+## Network Usage & Offline Assets
+
+- **Bundled offline (3-file release: `main.js`, `manifest.json`, `styles.css`)**: All executable code (3D engine, typesetter worker, PDF renderer, MathJax SVG) plus core UI/body fonts (`Libertinus`, `Inter`, `Courier`, common Simplified Chinese `Song` packs `song-0`–`song-8`), and core textures (`Book Wove` paper, cloth/leather bindings, page edges, lighting) are bundled locally for immediate offline use. Mermaid uses Obsidian's built-in `loadMermaid()`.
+- **Downloaded on demand (static data only)**: Optional paper stocks (Antique, Laid, Bible, Bright, Newsprint, Coated, and historical skins) and additional font packs (other typefaces, italic Chinese `Kai` packs, rare/Traditional CJK packs) are downloaded on demand as static non-executable data files (`.webp`, `.bin`, `.txt`) via Obsidian's `requestUrl` from `https://raw.githubusercontent.com/ldiex/ObsidianFolio/main/folio/` and cached locally inside `.obsidian/plugins/folio-book-reader/cache/`.
+- **Privacy**: Zero telemetry, zero analytics, and zero remote executable code.
 
 ---
 
@@ -58,7 +66,9 @@ While you keep editing the original Markdown file, the open book updates automat
 
    *(You can also set the `OBSIDIAN_VAULT` environment variable and run `npm run deploy`.)*
 
-3. In Obsidian, go to **Settings → Community plugins**, reload the plugin list if needed, and enable **ObsidianFolio Reader**.
+   Only the 3 standard plugin release files (`main.js`, `manifest.json`, `styles.css`) are copied into `.obsidian/plugins/folio-book-reader/`.
+
+3. In Obsidian, go to **Settings → Community plugins**, reload the plugin list if needed, and enable **Folio Book Reader**.
 
 ---
 
@@ -85,15 +95,12 @@ folio-style: handbook
 
 ## Plugin Settings
 
-In **Settings → ObsidianFolio Reader**, you can configure:
-- **Default book style** (defaults to Auto, choosing *Handbook* for Obsidian notes)
-- **Default paper type**
-- **Default wall theme** (Plaster, Black, or Book color)
-- **Default binding** (Cloth or Leather)
-- **Wikilink click behavior** (open inside the physical book view or in the Markdown editor)
-- **Auto-reload when note is edited** and its debounce delay (ms)
-- **Stronger show-through** (see more of the reverse side's print through each sheet)
-- **Clear cached PDFs** (frees generated files while keeping your bookmarks, highlights, and reading positions)
+In **Settings → Folio Book Reader**, you can configure:
+- **Appearance**: Default book style, default paper type, default wall theme (Plaster, Black, or Book color), default binding (Cloth or Leather), and stronger show-through.
+- **Behavior**: Wikilink click behavior (open inside the physical book view or in the Markdown editor), auto-reload when note is edited, and auto-reload debounce delay (ms).
+- **Cache**:
+  - **Clear cached PDFs**: Frees generated PDFs and covers while keeping your bookmarks, highlights, and reading positions.
+  - **Clear downloaded font and paper cache**: Removes optional paper textures and font packs downloaded on demand so they will be re-downloaded when needed.
 
 ---
 
@@ -120,4 +127,4 @@ Active when the book view is focused:
 
 ## License & Attribution
 
-ObsidianFolio Reader is derived from [proclus381/folio](https://github.com/proclus381/folio) and is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) and [COPYRIGHT](COPYRIGHT) for full terms and bundled third-party notices.
+Folio Book Reader (`folio-book-reader`) is derived from [proclus381/folio](https://github.com/proclus381/folio) and is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) and [COPYRIGHT](COPYRIGHT) for full terms and bundled third-party notices.

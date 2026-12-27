@@ -1,21 +1,26 @@
 {
-  "name": "obsidian-folio-reader",
+  "name": "folio-book-reader",
   "version": "0.1.0",
   "license": "GPL-3.0-only",
   "private": true,
-  "description": "Read any Markdown note inside Obsidian as a realistic 3D physical book powered by ObsidianFolio.",
+  "description": "Read any Markdown note inside Obsidian as a realistic 3D physical book with print typesetting, paper textures, lighting, bookmarks, and highlights.",
   "main": "dist/main.js",
   "scripts": {
     "build": "node esbuild.config.mjs --production",
     "dev": "node esbuild.config.mjs",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
     "deploy": "node scripts/deploy.mjs",
     "test": "node --import ./tests/three-hook.mjs tests/plugin-smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "esbuild": "^0.25.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.6.0",
+    "globals": "^17.15.1",
     "obsidian": "^1.7.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.77.0"
   }
 }

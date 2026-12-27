@@ -1,18 +1,18 @@
 import { ItemView, TFile, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import { BookEngine } from './book-engine';
-import type ObsidianFolioPlugin from './main';
+import type FolioBookReaderPlugin from './main';
 import type { OpenNoteOptions } from './types';
 
-export const VIEW_TYPE_FOLIO_BOOK = 'obsidian-folio-book-view';
+export const VIEW_TYPE_FOLIO_BOOK = 'folio-book-reader-view';
 
 export class FolioBookView extends ItemView {
-  plugin: ObsidianFolioPlugin;
+  plugin: FolioBookReaderPlugin;
   file: TFile | null = null;
   engine: BookEngine | null = null;
-  private displayTitle = 'Physical Book';
+  private displayTitle = 'Physical book';
   private pendingOpen: { file: TFile; opts?: OpenNoteOptions } | null = null;
 
-  constructor(leaf: WorkspaceLeaf, plugin: ObsidianFolioPlugin) {
+  constructor(leaf: WorkspaceLeaf, plugin: FolioBookReaderPlugin) {
     super(leaf);
     this.plugin = plugin;
   }
@@ -31,8 +31,7 @@ export class FolioBookView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.contentEl.empty();
-    this.contentEl.style.padding = '0';
-    this.contentEl.style.overflow = 'hidden';
+    this.contentEl.addClass('folio-book-root');
 
     this.addAction('file-text', 'Open source Markdown (split)', () => {
       const target = this.engine?.currentFile || this.file;
@@ -50,8 +49,8 @@ export class FolioBookView extends ItemView {
       hostEl: this.contentEl,
       settings: this.plugin.settings,
       onTitleChange: (title) => {
-        this.displayTitle = title || 'Physical Book';
-        (this.leaf as any).updateHeader?.();
+        this.displayTitle = title || 'Physical book';
+        (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
       },
       onOpenMarkdown: (file) => {
         void this.plugin.openMarkdownSplit(file);
@@ -79,15 +78,15 @@ export class FolioBookView extends ItemView {
     await this.plugin.flushAll();
   }
 
-  getState(): Record<string, any> {
+  getState(): Record<string, unknown> {
     return {
       filePath: this.engine?.currentFile?.path || this.file?.path || null,
     };
   }
 
-  async setState(state: any, result: ViewStateResult): Promise<void> {
+  async setState(state: unknown, result: ViewStateResult): Promise<void> {
     await super.setState(state, result);
-    const filePath = state?.filePath;
+    const filePath = (state as { filePath?: unknown } | null)?.filePath;
     if (typeof filePath === 'string' && filePath) {
       const f = this.app.vault.getAbstractFileByPath(filePath);
       if (f instanceof TFile) {
@@ -105,7 +104,7 @@ export class FolioBookView extends ItemView {
   async openNote(file: TFile, opts?: OpenNoteOptions): Promise<void> {
     this.file = file;
     this.displayTitle = file.basename;
-    (this.leaf as any).updateHeader?.();
+    (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
     if (!this.engine) {
       this.pendingOpen = { file, opts };
       return;
@@ -121,7 +120,7 @@ export class FolioBookView extends ItemView {
     if (this.file && this.file.path === oldPath) {
       this.file = file;
       this.displayTitle = file.basename;
-      (this.leaf as any).updateHeader?.();
+      (this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
     }
     this.engine?.onFileRenamed(file, oldPath);
   }

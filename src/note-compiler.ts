@@ -3,9 +3,9 @@
 // incremental re-typesetting that preserves reading progress, bookmarks, and marks.
 
 import { TFile, type App } from 'obsidian';
-import { bookDims } from '../folio/js/book3d.js';
-import { openPdf, readOutline } from '../folio/js/pdfdoc.js';
-import { chooseLook } from '../folio/js/textures.js';
+import { bookDims } from '@folio/book3d';
+import { openPdf, readOutline } from '@folio/pdfdoc';
+import { chooseLook } from '@folio/textures';
 import {
   TYPESET_V,
   coverOf,
@@ -13,16 +13,18 @@ import {
   resetBook,
   saidOf,
   typeset,
-} from '../folio/js/textbook.js';
+  type NoteAsset,
+  type ObsidianCompilePayload,
+} from '@folio/textbook';
 import {
   IMAGE_EXT,
   expandEmbeds,
   extractImageRefs,
   parseFrontmatter,
   parseWikiTarget,
-} from '../folio/js/type/obsidian.js';
+} from '@folio/type/obsidian';
 import * as store from './plugin-store';
-import type { FolioPluginSettings, NoteBookMeta } from './types';
+import type { BookChoice, FolioPluginSettings, NoteBookMeta } from './types';
 
 const PLUGIN_RENDER_V = 2;
 
@@ -117,7 +119,9 @@ async function preloadEmbeddedNotes(
           loaded.set(key, { relPath: dest.path, text });
           loaded.set(parsed.target.trim().toLowerCase(), { relPath: dest.path, text });
           await preloadEmbeddedNotes(app, dest, text, depth + 1, visited, loaded);
-        } catch {}
+        } catch {
+          /* ignore missing embed */
+        }
       })(),
     );
   }
@@ -131,7 +135,7 @@ async function collectAssets(
   markdown: string,
   coverPath: string,
 ): Promise<{
-  assets: Record<string, { bytes: Uint8Array; type: string }>;
+  assets: Record<string, NoteAsset>;
   assetHashParts: string[];
   coverKey: string;
 }> {
@@ -139,9 +143,9 @@ async function collectAssets(
   if (coverPath && !/^https?:|^data:/i.test(coverPath)) {
     refs.add(coverPath);
   }
-  const assets: Record<string, { bytes: Uint8Array; type: string }> = {};
+  const assets: Record<string, NoteAsset> = {};
   const assetHashParts: string[] = [];
-  const loadedByPath = new Map<string, { bytes: Uint8Array; type: string }>();
+  const loadedByPath = new Map<string, NoteAsset>();
   let coverKey = '';
 
   for (const ref of refs) {
@@ -171,11 +175,11 @@ async function collectAssets(
   return { assets, assetHashParts, coverKey };
 }
 
-function normalizeChoice(raw: Record<string, any> | null | undefined): Record<string, any> {
+function normalizeChoice(raw: BookChoice | null | undefined): BookChoice {
   if (!raw) return {};
-  const out: Record<string, any> = {};
+  const out: BookChoice = {};
   for (const [k, v] of Object.entries(raw)) {
-    if (v !== undefined && v !== null && v !== '') out[k] = v;
+    if (v !== undefined && v !== null) out[k] = v;
   }
   return out;
 }
@@ -184,7 +188,7 @@ export async function compileNoteToBook(
   app: App,
   file: TFile,
   opts: {
-    choice?: Record<string, any> | null;
+    choice?: BookChoice | null;
     settings: FolioPluginSettings;
     onProgress?: (fraction: number, label?: string) => void;
     forceRetypeset?: boolean;
@@ -214,7 +218,7 @@ export async function compileNoteToBook(
   const { assets, assetHashParts, coverKey } = await collectAssets(app, file, expandedMd, fm.data.coverPath || '');
 
   // Determine typesetting choice: explicit arg > existing per-note choice > frontmatter > plugin default > auto
-  let choice: Record<string, any> = {};
+  let choice: BookChoice = {};
   if (opts.choice != null) {
     choice = normalizeChoice(opts.choice);
   } else if (existing?.text?.choice && Object.keys(existing.text.choice).length > 0) {
@@ -248,7 +252,7 @@ export async function compileNoteToBook(
   const title = fm.data.title || file.basename;
   const author = fm.data.author || '';
   const tags = fm.data.tags || [];
-  const obsidianPayload = {
+  const obsidianPayload: ObsidianCompilePayload = {
     vaultName: app.vault.getName(),
     sourcePath: file.path,
     coverKey: coverKey || undefined,
@@ -321,8 +325,9 @@ export async function compileNoteToBook(
     (x: number) => onProgress?.(0.15 + 0.78 * x, title),
   );
 
-  const pdfBlob = new Blob([made.pdf], { type: 'application/pdf' });
-  const doc = await openPdf(made.pdf.slice());
+  const pdfBytes = made.pdf instanceof Uint8Array ? new Uint8Array(made.pdf) : new Uint8Array(made.pdf);
+  const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
+  const doc = await openPdf(pdfBytes.slice());
   let pageW = 390;
   let pageH = 600;
   let outline: { title: string; page: number | null; depth: number }[] = [];
@@ -345,10 +350,14 @@ export async function compileNoteToBook(
   }
 
   const fp = sourceHash || (await printOf(utf8Bytes.buffer));
-  const look = {
-    ...(chooseLook(bookId, title, { designed: false }) as any),
+  const baseLook = chooseLook(bookId, title, { designed: false });
+  const look: NoteBookMeta['look'] = {
+    cloth: baseLook.cloth || '#2b3a4a',
+    ink: baseLook.ink || '#efebe2',
+    accent: baseLook.accent || '#d9ab5f',
+    ...baseLook,
     material: settings.defaultBinding || 'cloth',
-    coverMode: (coverBlob ? 'image' : 'cloth') as 'image' | 'cloth',
+    coverMode: coverBlob ? 'image' : 'cloth',
   };
 
   const now = Date.now();

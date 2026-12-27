@@ -9,7 +9,7 @@
 // What age and hands do to it is in years.js.
 
 import * as THREE from 'three';
-import { assetUrl } from './env.js';
+import { loadAssetUrl } from './env.js';
 import { Years } from './years.js';
 
 export const NEAR_CM = 6.4;
@@ -103,9 +103,11 @@ export class PaperMaps {
     this.pictures.delete(type);
     p ||= (async () => {
       const load = async (name) => {
+        const url = await loadAssetUrl(`assets/paper/${name}.webp`);
+        if (!url) throw new Error(`Paper texture unavailable: ${name}`);
         const img = new Image();
         img.crossOrigin = 'anonymous';
-        img.src = assetUrl(`assets/paper/${name}.webp`);
+        img.src = url;
         await img.decode();
         return img;
       };

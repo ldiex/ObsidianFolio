@@ -1,10 +1,17 @@
-// Plugin runtime for asset URL resolution, Blob Workers, font registration,
-// and isolated hidden-iframe MathJax & Mermaid SVG rasterization.
+// Plugin runtime for 3-file bundled execution:
+// - Inlined plain-text workers (typesetter, PDF.js) and MathJax SVG via Blob URLs
+// - Inlined core visual textures, fonts, and essential Latin/CJK typography packs
+// - On-demand pure static data downloads (.webp, .bin, .txt) via requestUrl, cached in plugin cache/
+// - Mermaid rendering delegated to Obsidian's built-in loadMermaid()
 
-import { normalizePath, type App, type PluginManifest } from 'obsidian';
-import { setAssetResolver } from '../folio/js/env.js';
-import { configurePdfJs } from '../folio/js/pdfdoc.js';
-import { abandon, configureTypesetter } from '../folio/js/textbook.js';
+import { loadMermaid, normalizePath, requestUrl, type App, type PluginManifest } from 'obsidian';
+import coreAssetsBase64 from 'virtual:folio-core-assets';
+import mathJaxCode from 'virtual:folio-mathjax-svg';
+import pdfWorkerCode from 'virtual:folio-pdf-worker';
+import typesetWorkerCode from 'virtual:folio-typeset-worker';
+import { setAssetResolver, setAsyncAssetResolver } from '@folio/env';
+import { configurePdfJs } from '@folio/pdfdoc';
+import { abandon, configureTypesetter } from '@folio/textbook';
 
 interface RasterResult {
   w: number;
@@ -17,6 +24,9 @@ interface RasterResult {
   exH?: number;
   valign?: number;
 }
+
+const REMOTE_ASSET_BASE = 'https://raw.githubusercontent.com/ldiex/ObsidianFolio/main/folio/';
+const ALLOWED_REMOTE_ASSET = /^assets\/(?:paper|type)\/[a-zA-Z0-9._-]+\.(?:webp|bin|txt)$/;
 
 const MATH_CJK_FONT =
   '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "SimSun", "STSong", "PingFang SC", "Microsoft YaHei", serif';
@@ -34,6 +44,30 @@ const parseEx = (s: string | null | undefined): number => {
   return m ? parseFloat(m[1]) : 0;
 };
 
+function cleanRel(rel: string): string {
+  return String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function mimeForAsset(rel: string): string {
+  if (rel.endsWith('.webp')) return 'image/webp';
+  if (rel.endsWith('.woff2')) return 'font/woff2';
+  if (rel.endsWith('.txt')) return 'text/plain;charset=utf-8';
+  return 'application/octet-stream';
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
 async function svgToImage(
   svgText: string,
   widthPx: number,
@@ -45,7 +79,7 @@ async function svgToImage(
     const im = new Image();
     im.src = url;
     await im.decode();
-    const c = document.createElement('canvas');
+    const c = createEl('canvas');
     c.width = Math.max(2, Math.round(widthPx));
     c.height = Math.max(2, Math.round(heightPx));
     const ctx = c.getContext('2d', { willReadFrequently: true });
@@ -114,83 +148,172 @@ async function svgToImage(
   }
 }
 
+interface MathJaxApi {
+  tex2svgPromise?: (tex: string, opts: { display: boolean; em: number; ex: number; containerWidth: number }) => Promise<Element | null>;
+  tex2svg: (tex: string, opts: { display: boolean; em: number; ex: number; containerWidth: number }) => Element | null;
+  texReset?: () => void;
+  startup?: { promise?: Promise<void> };
+}
+
+interface SandboxWindow extends Window {
+  MathJax?: Partial<MathJaxApi> & {
+    tex?: Record<string, unknown>;
+    svg?: Record<string, unknown>;
+    startup?: { typeset?: boolean; promise?: Promise<void> };
+  };
+  XMLSerializer: typeof XMLSerializer;
+}
+
 export class PluginAssetRuntime {
   private app: App;
-  private manifest: PluginManifest;
   private pluginDir: string;
+  private cacheDir: string;
   private blobUrls: string[] = [];
-  private typeCache = new Map<string, Uint8Array>();
+  private assetBlobUrls = new Map<string, string>();
+  private byteCache = new Map<string, Uint8Array>();
+  private inflight = new Map<string, Promise<Uint8Array | null>>();
   private loadedFonts: FontFace[] = [];
   private pdfWorkerUrl: string | null = null;
   private typesetWorkerUrl: string | null = null;
   private iframe: HTMLIFrameElement | null = null;
-  private iframeReady: Promise<Window> | null = null;
-  private mathReady: Promise<any> | null = null;
-  private mermaidReady: Promise<any> | null = null;
+  private iframeReady: Promise<SandboxWindow> | null = null;
+  private mathReady: Promise<MathJaxApi> | null = null;
   private mmdSeq = 0;
 
   constructor(app: App, manifest: PluginManifest) {
     this.app = app;
-    this.manifest = manifest;
     this.pluginDir = normalizePath(`${app.vault.configDir}/plugins/${manifest.id}`);
+    this.cacheDir = normalizePath(`${this.pluginDir}/cache`);
   }
 
-  resourceUrl(rel: string): string {
-    const clean = String(rel || '').replace(/^\/+/, '');
-    const full = normalizePath(`${this.pluginDir}/${clean}`);
-    return this.app.vault.adapter.getResourcePath(full);
+  private async ensureParentDirs(fullPath: string): Promise<void> {
+    const adapter = this.app.vault.adapter;
+    const parts = normalizePath(fullPath).split('/');
+    parts.pop();
+    let cur = '';
+    for (const seg of parts) {
+      if (!seg) continue;
+      cur = cur ? `${cur}/${seg}` : seg;
+      if (!(await adapter.exists(cur))) {
+        await adapter.mkdir(cur);
+      }
+    }
   }
 
-  async readBinary(rel: string): Promise<ArrayBuffer> {
-    const clean = String(rel || '').replace(/^\/+/, '');
-    const full = normalizePath(`${this.pluginDir}/${clean}`);
-    return this.app.vault.adapter.readBinary(full);
+  private async fetchAssetBytes(rel: string): Promise<Uint8Array | null> {
+    const clean = cleanRel(rel);
+    const mem = this.byteCache.get(clean);
+    if (mem) return mem.slice();
+
+    const inlined = coreAssetsBase64[clean];
+    if (inlined) {
+      const bytes = base64ToBytes(inlined);
+      this.byteCache.set(clean, bytes);
+      return bytes.slice();
+    }
+
+    const pending = this.inflight.get(clean);
+    if (pending !== undefined) {
+      const res = await pending;
+      return res ? res.slice() : null;
+    }
+
+    const job = (async (): Promise<Uint8Array | null> => {
+      if (!ALLOWED_REMOTE_ASSET.test(clean)) return null;
+      const adapter = this.app.vault.adapter;
+      const cachedPath = normalizePath(`${this.cacheDir}/${clean}`);
+
+      // Tier 3: local disk cache
+      try {
+        if (await adapter.exists(cachedPath)) {
+          const buf = await adapter.readBinary(cachedPath);
+          if (buf.byteLength > 0) {
+            const bytes = new Uint8Array(buf);
+            this.byteCache.set(clean, bytes);
+            return bytes;
+          }
+        }
+      } catch (err) {
+        console.warn(`Folio Book Reader: cache read failed for ${clean}`, err);
+      }
+
+      // Tier 4: on-demand static data fetch via requestUrl
+      try {
+        const res = await requestUrl({ url: REMOTE_ASSET_BASE + clean });
+        if (res.status >= 200 && res.status < 300 && res.arrayBuffer.byteLength > 0) {
+          const bytes = new Uint8Array(res.arrayBuffer);
+          this.byteCache.set(clean, bytes);
+          try {
+            await this.ensureParentDirs(cachedPath);
+            await adapter.writeBinary(cachedPath, toArrayBuffer(bytes));
+          } catch (err) {
+            console.warn(`Folio Book Reader: cache write failed for ${clean}`, err);
+          }
+          return bytes;
+        }
+        console.warn(`Folio Book Reader: asset fetch HTTP ${res.status} for ${clean}`);
+      } catch (err) {
+        console.warn(`Folio Book Reader: asset fetch failed for ${clean}`, err);
+      }
+      return null;
+    })();
+
+    this.inflight.set(clean, job);
+    try {
+      const res = await job;
+      return res ? res.slice() : null;
+    } finally {
+      this.inflight.delete(clean);
+    }
+  }
+
+  private async resolveAssetUrlAsync(rel: string): Promise<string> {
+    const clean = cleanRel(rel);
+    const existing = this.assetBlobUrls.get(clean);
+    if (existing) return existing;
+
+    const bytes = await this.fetchAssetBytes(clean);
+    if (!bytes) return '';
+
+    const url = URL.createObjectURL(new Blob([toArrayBuffer(bytes)], { type: mimeForAsset(clean) }));
+    this.assetBlobUrls.set(clean, url);
+    this.blobUrls.push(url);
+    return url;
   }
 
   async readTypeAsset(name: string): Promise<Uint8Array | null> {
-    const hit = this.typeCache.get(name);
-    if (hit) return hit.slice();
-    try {
-      const buf = await this.readBinary(`assets/type/${name}`);
-      const bytes = new Uint8Array(buf);
-      this.typeCache.set(name, bytes);
-      return bytes.slice();
-    } catch {
-      return null;
-    }
+    return this.fetchAssetBytes(`assets/type/${cleanRel(name)}`);
   }
 
   async init(): Promise<void> {
-    setAssetResolver((rel: string) => this.resourceUrl(rel));
-
-    // pdf.js worker via Blob URL so cross-scheme app:// restrictions never block module workers
-    try {
-      const pdfWorkerBuf = await this.readBinary('pdf.worker.min.mjs');
-      this.pdfWorkerUrl = URL.createObjectURL(new Blob([pdfWorkerBuf], { type: 'text/javascript' }));
-      this.blobUrls.push(this.pdfWorkerUrl);
-    } catch (err) {
-      console.warn('ObsidianFolio: failed to load pdf.worker.min.mjs', err);
+    // Pre-decode inlined core visuals and UI fonts into blob URLs for instant offline access
+    for (const [rel, b64] of Object.entries(coreAssetsBase64)) {
+      if (rel.endsWith('.webp') || rel.endsWith('.woff2')) {
+        const bytes = base64ToBytes(b64);
+        this.byteCache.set(rel, bytes);
+        const url = URL.createObjectURL(new Blob([toArrayBuffer(bytes)], { type: mimeForAsset(rel) }));
+        this.assetBlobUrls.set(rel, url);
+        this.blobUrls.push(url);
+      }
     }
 
-    const dirUrl = (rel: string) => this.resourceUrl(rel).split('?')[0].replace(/\/?$/, '/');
+    setAssetResolver((rel: string) => this.assetBlobUrls.get(cleanRel(rel)) || '');
+    setAsyncAssetResolver((rel: string) => this.resolveAssetUrlAsync(rel));
+
+    // Inlined PDF.js worker via Blob URL (our generated PDFs embed subsetted fonts with ToUnicode)
+    this.pdfWorkerUrl = URL.createObjectURL(new Blob([pdfWorkerCode], { type: 'text/javascript' }));
+    this.blobUrls.push(this.pdfWorkerUrl);
     configurePdfJs({
-      workerSrc: this.pdfWorkerUrl || this.resourceUrl('pdf.worker.min.mjs'),
-      cMapUrl: dirUrl('vendor/pdfjs/cmaps/'),
-      standardFontDataUrl: dirUrl('vendor/pdfjs/standard_fonts/'),
+      workerSrc: this.pdfWorkerUrl,
     });
 
-    // Self-contained classic IIFE typesetter worker via Blob URL
-    try {
-      const workerBuf = await this.readBinary('typeset.worker.js');
-      this.typesetWorkerUrl = URL.createObjectURL(new Blob([workerBuf], { type: 'text/javascript' }));
-      this.blobUrls.push(this.typesetWorkerUrl);
-    } catch (err) {
-      console.warn('ObsidianFolio: failed to load typeset.worker.js', err);
-    }
+    // Inlined self-contained classic IIFE typesetter worker via Blob URL
+    this.typesetWorkerUrl = URL.createObjectURL(new Blob([typesetWorkerCode], { type: 'text/javascript' }));
+    this.blobUrls.push(this.typesetWorkerUrl);
 
     configureTypesetter({
       createWorker: () => {
-        if (!this.typesetWorkerUrl) throw new Error('typeset.worker.js is unavailable');
+        if (!this.typesetWorkerUrl) throw new Error('Typesetter worker is unavailable');
         return new Worker(this.typesetWorkerUrl);
       },
       rpcAssets: true,
@@ -203,41 +326,40 @@ export class PluginAssetRuntime {
   }
 
   private async loadFonts(): Promise<void> {
-    if (typeof FontFace === 'undefined' || !document.fonts) return;
+    if (typeof FontFace === 'undefined' || !activeDocument.fonts) return;
     await Promise.all(
       FONT_DEFS.map(async (def) => {
         try {
-          const url = this.resourceUrl(def.file);
+          const url = this.assetBlobUrls.get(def.file);
+          if (!url) return;
           const face = new FontFace(def.family, `url("${url}")`, {
             style: def.style,
             weight: def.weight,
           });
           await face.load();
-          document.fonts.add(face);
+          activeDocument.fonts.add(face);
           this.loadedFonts.push(face);
         } catch (err) {
-          console.warn(`ObsidianFolio: font load failed (${def.family})`, err);
+          console.warn(`Folio Book Reader: font load failed (${def.family})`, err);
         }
       }),
     );
   }
 
-  private ensureSandboxIframe(): Promise<Window> {
-    if (this.iframeReady) return this.iframeReady;
-    this.iframeReady = new Promise<Window>((resolve, reject) => {
-      const iframe = document.createElement('iframe');
-      iframe.setAttribute('aria-hidden', 'true');
-      iframe.tabIndex = -1;
-      iframe.style.cssText =
-        'position:fixed;left:-10000px;top:-10000px;width:1200px;height:800px;border:0;opacity:0;pointer-events:none;z-index:-1;';
+  private ensureSandboxIframe(): Promise<SandboxWindow> {
+    if (this.iframeReady !== null) return this.iframeReady;
+    this.iframeReady = new Promise<SandboxWindow>((resolve, reject) => {
+      const iframe = activeDocument.body.createEl('iframe', {
+        cls: 'folio-math-sandbox',
+        attr: { 'aria-hidden': 'true', tabindex: '-1' },
+      });
       iframe.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;font-size:16px;font-family:${MATH_CJK_FONT};}</style></head><body></body></html>`;
       iframe.onload = () => {
-        if (iframe.contentWindow) resolve(iframe.contentWindow);
+        if (iframe.contentWindow) resolve(iframe.contentWindow as SandboxWindow);
         else reject(new Error('Sandbox iframe window unavailable'));
       };
-      iframe.onerror = () => reject(new Error('Failed to create MathJax/Mermaid sandbox iframe'));
+      iframe.onerror = () => reject(new Error('Failed to create MathJax sandbox iframe'));
       this.iframe = iframe;
-      document.body.appendChild(iframe);
     });
     this.iframeReady.catch(() => {
       this.iframeReady = null;
@@ -245,39 +367,44 @@ export class PluginAssetRuntime {
     return this.iframeReady;
   }
 
-  private async injectScriptIntoIframe(win: Window, rel: string): Promise<void> {
-    const buf = await this.readBinary(rel);
-    const url = URL.createObjectURL(new Blob([buf], { type: 'text/javascript' }));
+  private async injectMathJaxIntoIframe(win: SandboxWindow): Promise<void> {
+    const url = URL.createObjectURL(new Blob([mathJaxCode], { type: 'text/javascript' }));
     this.blobUrls.push(url);
     await new Promise<void>((resolve, reject) => {
       const script = win.document.createElement('script');
       script.src = url;
       script.async = true;
       script.onload = () => resolve();
-      script.onerror = () => reject(new Error(`Failed to execute ${rel} in sandbox`));
+      script.onerror = () => reject(new Error('Failed to execute MathJax SVG in sandbox'));
       win.document.head.appendChild(script);
     });
   }
 
-  private loadMathJax(): Promise<any> {
-    if (this.mathReady) return this.mathReady;
+  private loadMathJax(): Promise<MathJaxApi> {
+    if (this.mathReady !== null) return this.mathReady;
     this.mathReady = (async () => {
       const win = await this.ensureSandboxIframe();
-      const w = win as any;
-      if (!w.MathJax || !w.MathJax.tex2svgPromise) {
-        w.MathJax = {
+      if (!win.MathJax || !win.MathJax.tex2svgPromise) {
+        win.MathJax = {
           tex: {
-            inlineMath: [['$', '$'], ['\\(', '\\)']],
-            displayMath: [['$$', '$$'], ['\\[', '\\]']],
+            inlineMath: [
+              ['$', '$'],
+              ['\\(', '\\)'],
+            ],
+            displayMath: [
+              ['$$', '$$'],
+              ['\\[', '\\]'],
+            ],
             processEscapes: true,
           },
           svg: { fontCache: 'none', unknownFamily: MATH_CJK_FONT },
           startup: { typeset: false },
         };
-        await this.injectScriptIntoIframe(win, 'vendor/mathjax/tex-svg-full.js');
-        if (w.MathJax?.startup?.promise) await w.MathJax.startup.promise;
+        await this.injectMathJaxIntoIframe(win);
+        const startupPromise = win.MathJax?.startup?.promise;
+        if (startupPromise !== undefined) await startupPromise;
       }
-      return w.MathJax;
+      return win.MathJax as MathJaxApi;
     })();
     this.mathReady.catch(() => {
       this.mathReady = null;
@@ -304,7 +431,7 @@ export class PluginAssetRuntime {
     const svg = orig.cloneNode(true) as SVGElement;
     svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     svg.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-    svg.style.color = '#1a1917';
+    svg.setAttribute('color', '#1a1917');
     const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
     const vbRatio = vb.length === 4 && vb[2] > 0 && vb[3] > 0 ? vb[2] / vb[3] : 2;
     let wEx = parseEx(svg.getAttribute('width'));
@@ -329,39 +456,23 @@ export class PluginAssetRuntime {
       if (!t.getAttribute('font-family')) t.setAttribute('font-family', MATH_CJK_FONT);
     }
     const win = await this.ensureSandboxIframe();
-    const xml = new (win as any).XMLSerializer().serializeToString(svg).replace(/currentColor/g, '#1a1917');
+    const xml = new win.XMLSerializer().serializeToString(svg).replace(/currentColor/g, '#1a1917');
     const pic = await svgToImage(xml, pxW, pxH, { transparent: true });
     return { ...pic, math: true, ptW, exH: hEx, valign: vEx };
   }
 
-  private loadMermaid(): Promise<any> {
-    if (this.mermaidReady) return this.mermaidReady;
-    this.mermaidReady = (async () => {
-      const win = await this.ensureSandboxIframe();
-      const w = win as any;
-      if (!w.mermaid) {
-        await this.injectScriptIntoIframe(win, 'vendor/mermaid/mermaid.min.js');
-      }
-      w.mermaid.initialize({
-        startOnLoad: false,
-        theme: 'neutral',
-        securityLevel: 'loose',
-        htmlLabels: false,
-        flowchart: { htmlLabels: false },
-      });
-      return w.mermaid;
-    })();
-    this.mermaidReady.catch(() => {
-      this.mermaidReady = null;
-    });
-    return this.mermaidReady;
-  }
-
   private async renderMermaid(code: string): Promise<RasterResult | null> {
-    const mmd = await this.loadMermaid();
-    const { svg } = await mmd.render('of-mmd-' + ++this.mmdSeq, code);
-    const win = await this.ensureSandboxIframe();
-    const doc = new (win as any).DOMParser().parseFromString(svg, 'image/svg+xml');
+    const mmd = (await loadMermaid()) as {
+      render: (id: string, definition: string) => Promise<string | { svg?: string }>;
+    };
+    const trimmed = code.trimStart();
+    const src = trimmed.startsWith('%%{init:')
+      ? code
+      : `%%{init: {'theme': 'neutral', 'htmlLabels': false, 'flowchart': {'htmlLabels': false}}}%%\n${code}`;
+    const rendered = await mmd.render('folio-mmd-' + ++this.mmdSeq, src);
+    const svg = typeof rendered === 'string' ? rendered : rendered?.svg;
+    if (!svg) return null;
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
     const el = doc.querySelector('svg');
     if (!el) return null;
     let vw = 600;
@@ -377,36 +488,67 @@ export class PluginAssetRuntime {
     if (!el.getAttribute('xmlns')) el.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     const maxW = 1400;
     const k = Math.min(2.2, maxW / Math.max(vw, vh));
-    const xml = new (win as any).XMLSerializer().serializeToString(el);
+    const xml = new XMLSerializer().serializeToString(el);
     const pic = await svgToImage(xml, vw * k, vh * k);
     return { ...pic, ptW: Math.min(320, vw * 0.62) };
+  }
+
+  async clearAssetCache(): Promise<void> {
+    for (const key of [...this.byteCache.keys()]) {
+      if (!(key in coreAssetsBase64)) {
+        this.byteCache.delete(key);
+        const url = this.assetBlobUrls.get(key);
+        if (url) {
+          try {
+            URL.revokeObjectURL(url);
+          } catch {
+            /* ignore */
+          }
+          this.assetBlobUrls.delete(key);
+        }
+      }
+    }
+    const adapter = this.app.vault.adapter;
+    try {
+      if (await adapter.exists(this.cacheDir)) {
+        await adapter.rmdir(this.cacheDir, true);
+      }
+    } catch (err) {
+      console.warn('Folio Book Reader: failed to clear asset cache', err);
+    }
   }
 
   dispose(): void {
     abandon();
     configureTypesetter(null);
     setAssetResolver(null);
+    setAsyncAssetResolver(null);
     if (this.iframe) {
       this.iframe.remove();
       this.iframe = null;
     }
     this.iframeReady = null;
     this.mathReady = null;
-    this.mermaidReady = null;
     for (const url of this.blobUrls) {
       try {
         URL.revokeObjectURL(url);
-      } catch {}
+      } catch {
+        /* ignore */
+      }
     }
     this.blobUrls = [];
+    this.assetBlobUrls.clear();
+    this.byteCache.clear();
+    this.inflight.clear();
     this.pdfWorkerUrl = null;
     this.typesetWorkerUrl = null;
-    this.typeCache.clear();
-    if (typeof document !== 'undefined' && document.fonts) {
+    if (typeof activeDocument !== 'undefined' && activeDocument.fonts) {
       for (const face of this.loadedFonts) {
         try {
-          document.fonts.delete(face);
-        } catch {}
+          activeDocument.fonts.delete(face);
+        } catch {
+          /* ignore */
+        }
       }
     }
     this.loadedFonts = [];

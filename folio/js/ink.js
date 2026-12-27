@@ -12,6 +12,7 @@
 // overlaps itself, and the very same outlines go into the exported PDF.
 
 import * as THREE from 'three';
+import { getPref, setPref } from './env.js';
 import * as store from './store.js';
 
 // ------------------------------------------------------------------ inks & settings
@@ -80,24 +81,24 @@ const LS_KEY = 'folio.ink.v1';
 class InkSettings {
   constructor() {
     this.v = structuredClone(DEFAULTS);
+    this.listeners = new Set();
+    this.reload();
+  }
+  reload() {
+    this.v = structuredClone(DEFAULTS);
     try {
-      const saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+      const saved = JSON.parse(getPref(LS_KEY) || 'null');
       if (saved) for (const t in DEFAULTS) Object.assign(this.v[t], saved[t] || {});
     } catch {
       /* private mode or corrupt — defaults */
     }
-    this.listeners = new Set();
   }
   get(tool) {
     return this.v[tool] || this.v.yellow;
   }
   set(tool, key, value) {
     this.v[tool][key] = value;
-    try {
-      localStorage.setItem(LS_KEY, JSON.stringify(this.v));
-    } catch {
-      /* not persisted this time */
-    }
+    setPref(LS_KEY, JSON.stringify(this.v));
     for (const f of this.listeners) f(tool, key, value);
   }
   reset(tool) {

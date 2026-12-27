@@ -2,6 +2,7 @@
 // like any other. What it was made from is kept, so it can be set again in another way: your place, the bookmarks and what is
 // highlighted go with the words, and what you wrote by hand with the line it stands beside.
 
+import { getPref, removePref, setPref } from './env.js';
 import { fromOf, leavesOf, pagesAt, spreadOf, startOf } from './leaves.js';
 import { openPdf, readOutline } from './pdfdoc.js';
 import * as store from './store.js';
@@ -374,16 +375,14 @@ const KEY = 'folio.type.v1';
 /** How new books are set: {} lets each have what suits it best. */
 export function newChoice() {
   try {
-    return JSON.parse(localStorage.getItem(KEY) || '{}') || {};
+    return JSON.parse(getPref(KEY) || '{}') || {};
   } catch {
     return {};
   }
 }
 export function keepChoice(choice) {
-  try {
-    if (choice && Object.keys(choice).length) localStorage.setItem(KEY, JSON.stringify(choice));
-    else localStorage.removeItem(KEY);
-  } catch {}
+  if (choice && Object.keys(choice).length) setPref(KEY, JSON.stringify(choice));
+  else removePref(KEY);
 }
 
 /** Told apart by what is in it: the same file added twice is one book. */

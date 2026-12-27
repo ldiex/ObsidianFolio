@@ -13,6 +13,7 @@
 // block and its edges, the thickness of a leaf, and how a leaf of it moves when it turns.
 
 import * as THREE from 'three';
+import { getPref, setPref } from './env.js';
 
 // The paper Folio has always had: these are its exact values, and Book wove's defaults reproduce them.
 const BASE = { tint: '#e9e8e4', block: '#edece7', strongThrough: 0.24, transmit: 0.34, roughness: 0.86, caliper: 164 };
@@ -149,7 +150,7 @@ const STRONG_KEY = 'folio.throughStrong';
 /** The library's paper: { type, gsm?, surface?, shade?, age?, wear? } (missing values: the type's defaults). */
 export function loadLibraryPaper() {
   try {
-    const v = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+    const v = JSON.parse(getPref(LS_KEY) || 'null');
     if (v && PAPER_TYPES[v.type]) return v;
   } catch {
     /* default */
@@ -157,25 +158,13 @@ export function loadLibraryPaper() {
   return { type: 'wove' };
 }
 export function saveLibraryPaper(p) {
-  try {
-    localStorage.setItem(LS_KEY, JSON.stringify(p));
-  } catch {
-    /* not remembered */
-  }
+  setPref(LS_KEY, JSON.stringify(p));
 }
 function loadSwitch(key) {
-  try {
-    return localStorage.getItem(key) === '1';
-  } catch {
-    return false;
-  }
+  return getPref(key) === '1';
 }
 function saveSwitch(key, on) {
-  try {
-    localStorage.setItem(key, on ? '1' : '0');
-  } catch {
-    /* not remembered */
-  }
+  setPref(key, on ? '1' : '0');
 }
 /** "Books wear as you read them" (finger soil on the leaves you turned, a little more wear the more you read). */
 export const loadLivingWear = () => loadSwitch(WEAR_KEY);

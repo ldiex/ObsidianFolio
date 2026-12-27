@@ -1,37 +1,42 @@
-// Drop-in replacement for ObsidianFolio's `js/store.js` inside the Obsidian plugin.
+// Drop-in replacement for the engine's `js/store.js` inside the Obsidian plugin.
 // - Note metadata & marks persist in Obsidian's `data.json` (via loadData/saveData).
 // - Heavy PDF blobs, source snapshots, line maps, and cover blobs live in a dedicated
-//   IndexedDB cache (`obsidian-folio-plugin-cache-v1`) backed by a small in-memory LRU.
+//   IndexedDB cache (`folio-book-reader-cache-v1`) backed by a small in-memory LRU.
 
-import { drop as dropPages } from '../folio/js/pagestore.js';
-import { drop as dropText } from '../folio/js/textstore.js';
-import type { FolioPersistedData, NoteBookMeta } from './types';
+import { setPrefStorage } from '@folio/env';
+import { inkSettings } from '@folio/ink';
+import { drop as dropPages } from '@folio/pagestore';
+import { drop as dropText } from '@folio/textstore';
+import type { FolioPersistedData, InkStroke, NoteBookMeta } from './types';
 import { DEFAULT_SETTINGS } from './types';
 
-const CACHE_DB_NAME = 'obsidian-folio-plugin-cache-v1';
+const CACHE_DB_NAME = 'folio-book-reader-cache-v1';
 const CACHE_DB_VERSION = 1;
 const MEM_LRU_MAX = 8;
 
-interface MadeRecord {
+export interface MadeRecord {
   id: string;
   blob: Blob;
   src?: Blob;
   srcName?: string;
-  map?: any;
-  assets?: Record<string, any>;
-  obsidian?: Record<string, any>;
+  map?: unknown;
+  assets?: Record<string, unknown>;
+  obsidian?: unknown;
 }
 
-let _loadData: (() => Promise<any>) | null = null;
-let _saveData: ((data: any) => Promise<void>) | null = null;
+type PersistedRaw = Partial<FolioPersistedData>;
+
+let _loadData: (() => Promise<unknown>) | null = null;
+let _saveData: ((data: FolioPersistedData) => Promise<void>) | null = null;
 let _state: FolioPersistedData = {
   settings: { ...DEFAULT_SETTINGS },
   notes: {},
   marks: {},
+  prefs: {},
   lighting: null,
   inkSettings: null,
 };
-let _saveTimer: ReturnType<typeof setTimeout> | null = null;
+let _saveTimer: number | null = null;
 let _dirty = false;
 let _cacheDbPromise: Promise<IDBDatabase> | null = null;
 
@@ -42,8 +47,10 @@ function lruSet<T>(map: Map<string, T>, key: string, value: T): void {
   map.delete(key);
   map.set(key, value);
   while (map.size > MEM_LRU_MAX) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
+    for (const oldest of map.keys()) {
+      map.delete(oldest);
+      break;
+    }
   }
 }
 
@@ -52,27 +59,47 @@ export function noteIdForPath(notePath: string): string {
 }
 
 export async function initPluginStore(io: {
-  loadData: () => Promise<any>;
-  saveData: (data: any) => Promise<void>;
+  loadData: () => Promise<unknown>;
+  saveData: (data: FolioPersistedData) => Promise<void>;
 }): Promise<FolioPersistedData> {
   _loadData = io.loadData;
   _saveData = io.saveData;
-  const raw = (await _loadData().catch(() => null)) || {};
+  const raw = ((await _loadData().catch(() => null)) || {}) as PersistedRaw;
   _state = {
     settings: {
       ...DEFAULT_SETTINGS,
       ...(raw.settings || {}),
       defaultPaper: {
         ...DEFAULT_SETTINGS.defaultPaper,
-        ...((raw.settings && raw.settings.defaultPaper) || {}),
+        ...(raw.settings?.defaultPaper || {}),
       },
     },
     notes: raw.notes && typeof raw.notes === 'object' ? raw.notes : {},
     marks: raw.marks && typeof raw.marks === 'object' ? raw.marks : {},
+    prefs: raw.prefs && typeof raw.prefs === 'object' ? raw.prefs : {},
     lighting: raw.lighting || null,
     inkSettings: raw.inkSettings || null,
   };
+  setPrefStorage({
+    get: (key: string) => (_state.prefs && key in _state.prefs ? _state.prefs[key] : null),
+    set: (key: string, value: string) => {
+      if (!_state.prefs) _state.prefs = {};
+      _state.prefs[key] = value;
+      scheduleSave();
+    },
+    remove: (key: string) => {
+      if (_state.prefs && key in _state.prefs) {
+        delete _state.prefs[key];
+        scheduleSave();
+      }
+    },
+  });
+  inkSettings.reload();
   return _state;
+}
+
+export function resetPrefStorage(): void {
+  setPrefStorage(null);
 }
 
 export function getStoreState(): FolioPersistedData {
@@ -85,16 +112,16 @@ export function getNoteMeta(notePath: string): NoteBookMeta | null {
 
 function scheduleSave(): void {
   _dirty = true;
-  if (_saveTimer) clearTimeout(_saveTimer);
-  _saveTimer = setTimeout(() => {
+  if (_saveTimer !== null) window.clearTimeout(_saveTimer);
+  _saveTimer = window.setTimeout(() => {
     _saveTimer = null;
     void flushStore();
   }, 450);
 }
 
 export async function flushStore(): Promise<void> {
-  if (_saveTimer) {
-    clearTimeout(_saveTimer);
+  if (_saveTimer !== null) {
+    window.clearTimeout(_saveTimer);
     _saveTimer = null;
   }
   if (!_dirty || !_saveData) return;
@@ -103,7 +130,7 @@ export async function flushStore(): Promise<void> {
     await _saveData(_state);
   } catch (err) {
     _dirty = true;
-    console.warn('ObsidianFolio: failed to save plugin data', err);
+    console.warn('Folio Book Reader: failed to save plugin data', err);
   }
 }
 
@@ -112,12 +139,12 @@ export function saveSettingsState(patch: Partial<FolioPersistedData['settings']>
   scheduleSave();
 }
 
-export function saveLightingState(data: Record<string, any> | null): void {
+export function saveLightingState(data: Record<string, unknown> | null): void {
   _state.lighting = data;
   scheduleSave();
 }
 
-export function saveInkSettingsState(data: Record<string, any> | null): void {
+export function saveInkSettingsState(data: Record<string, unknown> | null): void {
   _state.inkSettings = data;
   scheduleSave();
 }
@@ -125,7 +152,7 @@ export function saveInkSettingsState(data: Record<string, any> | null): void {
 // ------------------------------------------------------------------ IndexedDB binary cache
 function openCacheDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  if (_cacheDbPromise) return _cacheDbPromise;
+  if (_cacheDbPromise !== null) return _cacheDbPromise;
   _cacheDbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(CACHE_DB_NAME, CACHE_DB_VERSION);
     req.onupgradeneeded = () => {
@@ -136,28 +163,28 @@ function openCacheDb(): Promise<IDBDatabase | null> {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => {
       _cacheDbPromise = null;
-      reject(req.error);
+      reject(req.error instanceof Error ? req.error : new Error('IndexedDB open failed'));
     };
   });
   return _cacheDbPromise.catch(() => null);
 }
 
-function idbReq<T>(req: IDBRequest<T>): Promise<T> {
+function idbReq(req: IDBRequest<unknown>): Promise<unknown> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => reject(req.error instanceof Error ? req.error : new Error('IndexedDB request failed'));
   });
 }
 
-async function idbPut(storeName: 'files' | 'covers', value: any): Promise<void> {
+async function idbPut(storeName: 'files' | 'covers', value: unknown): Promise<void> {
   const db = await openCacheDb();
   if (!db) return;
   await new Promise<void>((resolve, reject) => {
     const t = db.transaction([storeName], 'readwrite');
     t.objectStore(storeName).put(value);
     t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
-    t.onabort = () => reject(t.error || new Error('idb aborted'));
+    t.onerror = () => reject(t.error instanceof Error ? t.error : new Error('IndexedDB write failed'));
+    t.onabort = () => reject(t.error instanceof Error ? t.error : new Error('IndexedDB aborted'));
   });
 }
 
@@ -167,7 +194,7 @@ async function idbGet<T>(storeName: 'files' | 'covers', key: string): Promise<T 
   try {
     const t = db.transaction([storeName], 'readonly');
     const res = await idbReq(t.objectStore(storeName).get(key));
-    return (res as T) || null;
+    return (res as T | undefined) || null;
   } catch {
     return null;
   }
@@ -181,9 +208,11 @@ async function idbDelete(storeName: 'files' | 'covers', key: string): Promise<vo
       const t = db.transaction([storeName], 'readwrite');
       t.objectStore(storeName).delete(key);
       t.oncomplete = () => resolve();
-      t.onerror = () => reject(t.error);
+      t.onerror = () => reject(t.error instanceof Error ? t.error : new Error('IndexedDB delete failed'));
     });
-  } catch {}
+  } catch {
+    /* ignore */
+  }
 }
 
 export async function clearPdfCache(): Promise<void> {
@@ -196,7 +225,7 @@ export async function clearPdfCache(): Promise<void> {
     t.objectStore('files').clear();
     t.objectStore('covers').clear();
     t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
+    t.onerror = () => reject(t.error instanceof Error ? t.error : new Error('IndexedDB clear failed'));
   });
 }
 
@@ -223,7 +252,7 @@ export async function renameNote(oldPath: string, newPath: string): Promise<void
 
   const cachedFile = _memFiles.get(oldId) || (await idbGet<MadeRecord>('files', oldId));
   if (cachedFile) {
-    const nextFile = { ...cachedFile, id: newId };
+    const nextFile: MadeRecord = { ...cachedFile, id: newId };
     lruSet(_memFiles, newId, nextFile);
     _memFiles.delete(oldId);
     await idbPut('files', nextFile).catch(() => {});
@@ -268,7 +297,7 @@ export async function addBook(
   book: NoteBookMeta,
   fileBlob: Blob,
   coverBlob: Blob | null,
-  made: Record<string, any> | null = null,
+  made: Omit<MadeRecord, 'id' | 'blob'> | null = null,
 ): Promise<void> {
   _state.notes[book.id] = book;
   const rec: MadeRecord = { id: book.id, blob: fileBlob, ...(made || {}) };
@@ -300,8 +329,8 @@ export async function getMade(id: string): Promise<MadeRecord | null> {
 export async function resetBook(
   book: NoteBookMeta,
   fileBlob: Blob,
-  made: Record<string, any>,
-  marks: Map<number, any[]> | null = null,
+  made: Omit<MadeRecord, 'id' | 'blob'>,
+  marks: Map<number, InkStroke[]> | null = null,
   coverBlob: Blob | null = null,
 ): Promise<void> {
   void dropPages(book.id);
@@ -315,7 +344,7 @@ export async function resetBook(
     await idbPut('covers', { id: book.id, blob: coverBlob }).catch(() => {});
   }
   if (marks) {
-    const pageMap: Record<string, any[]> = {};
+    const pageMap: Record<string, InkStroke[]> = {};
     for (const [page, strokes] of marks) {
       if (strokes && strokes.length) pageMap[String(page)] = strokes;
     }
@@ -351,8 +380,8 @@ export async function deleteBook(id: string): Promise<void> {
   scheduleSave();
 }
 
-export async function getMarks(bookId: string): Promise<Map<number, any[]>> {
-  const map = new Map<number, any[]>();
+export async function getMarks(bookId: string): Promise<Map<number, InkStroke[]>> {
+  const map = new Map<number, InkStroke[]>();
   const pages = _state.marks[bookId];
   if (!pages) return map;
   for (const [p, strokes] of Object.entries(pages)) {
@@ -364,7 +393,7 @@ export async function getMarks(bookId: string): Promise<Map<number, any[]>> {
   return map;
 }
 
-export async function putMarks(bookId: string, page: number, strokes: any[]): Promise<void> {
+export async function putMarks(bookId: string, page: number, strokes: InkStroke[]): Promise<void> {
   if (!strokes || !strokes.length) {
     if (_state.marks[bookId]) {
       delete _state.marks[bookId][String(page)];
@@ -386,7 +415,7 @@ export async function countMarks(): Promise<Map<string, number>> {
   return out;
 }
 
-export async function listVaults(): Promise<any[]> {
+export async function listVaults(): Promise<unknown[]> {
   return [];
 }
 export async function getVault(): Promise<null> {

@@ -15,6 +15,7 @@ import { makeLight } from './lights.js';
 import { DAY, roomLight } from './roomlight.js';
 import { roomUniforms } from './room.js';
 import { Beams } from './beams.js';
+import { getPref, setPref } from './env.js';
 import { lightUniforms } from './bookmats.js';
 
 // ------------------------------------------------------------------ the lights on offer
@@ -79,7 +80,7 @@ export class Lighting {
   load() {
     const d = defaults();
     try {
-      const saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+      const saved = JSON.parse(getPref(LS_KEY) || 'null');
       if (saved) {
         if (LIGHTS[saved.choice]) d.choice = saved.choice;
         if (LIGHTS[saved.room] && !LIGHTS[saved.room].timer) d.room = saved.room;
@@ -93,11 +94,7 @@ export class Lighting {
     this.store = d;
   }
   save() {
-    try {
-      localStorage.setItem(LS_KEY, JSON.stringify(this.store));
-    } catch {
-      /* not remembered */
-    }
+    setPref(LS_KEY, JSON.stringify(this.store));
   }
 
   /** At start-up: the room light that was on last time comes back on. */

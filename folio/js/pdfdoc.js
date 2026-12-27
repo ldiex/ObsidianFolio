@@ -26,9 +26,9 @@ const DOC_OPTS = {
 
 /** Allow host environments (e.g. Obsidian plugin) to override pdf.js worker and font/cMap URLs. */
 export function configurePdfJs({ workerSrc, cMapUrl, standardFontDataUrl } = {}) {
-  if (workerSrc) pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
-  if (cMapUrl) DOC_OPTS.cMapUrl = cMapUrl;
-  if (standardFontDataUrl) DOC_OPTS.standardFontDataUrl = standardFontDataUrl;
+  if (workerSrc !== undefined) pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
+  if (cMapUrl !== undefined) DOC_OPTS.cMapUrl = cMapUrl;
+  if (standardFontDataUrl !== undefined) DOC_OPTS.standardFontDataUrl = standardFontDataUrl;
 }
 
 export async function openPdf(bytes) {

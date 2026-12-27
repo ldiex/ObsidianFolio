@@ -41,7 +41,7 @@ function storyHasCode(story) {
 
 let index = null;
 /** The Chinese signs among them, each with the face (a pack) it is in. */
-async function hanFor(kind, signs, bin, text) {
+async function hanFor(kind, signs, bin, text, optional = false) {
   index = index || text('han').then((t) => {
     const m = new Map();
     t.split('\n').forEach((l, n) => {
@@ -50,14 +50,27 @@ async function hanFor(kind, signs, bin, text) {
     return m;
   });
   index.catch(() => (index = null));
-  const at = await index;
+  let at;
+  try {
+    at = await index;
+  } catch (err) {
+    if (optional) return new Map();
+    throw err;
+  }
   const need = new Map();
   for (const c of [...signs, 0x3001, 0x3002, 0xff0c]) if (at.has(c)) need.set(at.get(c), [...(need.get(at.get(c)) || []), c]);
   const out = new Map();
+  let lastErr = null;
   await Promise.all([...need].map(async ([n, cs]) => {
-    const f = await openFace(`${kind}-${n}`, bin);
-    for (const c of cs) if (f.has(c)) out.set(c, f);
+    try {
+      const f = await openFace(`${kind}-${n}`, bin);
+      for (const c of cs) if (f.has(c)) out.set(c, f);
+    } catch (err) {
+      lastErr = err;
+      if (!optional) console.warn(`Font pack ${kind}-${n} unavailable:`, err);
+    }
   }));
+  if (!optional && out.size === 0 && need.size > 0 && lastErr) throw lastErr;
   return out;
 }
 
@@ -72,13 +85,13 @@ export async function prepare(look, story, { bin, text }) {
   const han = story.han || [...signs].some(isHan);
   const [r, i, b, d, db, greek, init, song, kai] = await Promise.all([
     open(f.r || 'garamond-r'), open(f.i), open(f.b), open(f.d), open(f.db), open(f.greek), open(f.init),
-    han ? hanFor(look.han0 || 'song', signs, bin, text) : null,
-    han && story.han && look.han0 !== 'kai' ? hanFor('kai', signs, bin, text) : null,
+    han ? hanFor(look.han0 || 'song', signs, bin, text, false) : null,
+    han && story.han && look.han0 !== 'kai' ? hanFor('kai', signs, bin, text, true) : null,
   ]);
   // (a sign the brush never learnt is taken from type, and the other way round)
   if (song) {
     const gone = [...signs].filter((c) => isHan(c) && !song.has(c));
-    if (gone.length) for (const [c, x] of await hanFor(look.han0 === 'kai' ? 'song' : 'kai', gone, bin, text)) if (!song.has(c)) song.set(c, x);
+    if (gone.length) for (const [c, x] of await hanFor(look.han0 === 'kai' ? 'song' : 'kai', gone, bin, text, true)) if (!song.has(c)) song.set(c, x);
   }
   const holes = new Set([...(f.holes || '')].map((c) => c.codePointAt(0)));
   const has = (c) => ([r, i, b, greek].some((x) => x && x.has(c)) && !holes.has(c)) || (song && song.has(c));

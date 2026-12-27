@@ -1,13 +1,13 @@
 import { MarkdownView, Notice, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import { PluginAssetRuntime } from './asset-loader';
 import { FolioBookView, VIEW_TYPE_FOLIO_BOOK } from './book-view';
-import { flushStore, initPluginStore, renameNote, saveSettingsState } from './plugin-store';
+import { flushStore, initPluginStore, renameNote, resetPrefStorage, saveSettingsState } from './plugin-store';
 import { FolioSettingTab } from './settings-tab';
 import { DEFAULT_SETTINGS, type FolioPluginSettings } from './types';
 
 const HEADER_BTN_ATTR = 'data-folio-open-btn';
 
-export default class ObsidianFolioPlugin extends Plugin {
+export default class FolioBookReaderPlugin extends Plugin {
   settings: FolioPluginSettings = { ...DEFAULT_SETTINGS };
   private runtime: PluginAssetRuntime | null = null;
   private runtimeReady: Promise<void> | null = null;
@@ -32,7 +32,7 @@ export default class ObsidianFolioPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: 'open-in-folio',
+      id: 'open-current-note',
       name: 'Open current note as physical book',
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
@@ -43,7 +43,7 @@ export default class ObsidianFolioPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: 'open-in-folio-split',
+      id: 'open-current-note-split',
       name: 'Open current note as physical book (split right)',
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
@@ -54,12 +54,12 @@ export default class ObsidianFolioPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: 'toggle-folio-view',
+      id: 'toggle-book-view',
       name: 'Toggle between Markdown and physical book view',
       callback: () => {
-        const activeLeaf = this.app.workspace.activeLeaf;
-        if (activeLeaf?.view instanceof FolioBookView) {
-          const target = activeLeaf.view.engine?.currentFile || activeLeaf.view.file;
+        const activeFolio = this.app.workspace.getActiveViewOfType(FolioBookView);
+        if (activeFolio) {
+          const target = activeFolio.engine?.currentFile || activeFolio.file;
           if (target) void this.openMarkdownSplit(target);
           return;
         }
@@ -137,13 +137,17 @@ export default class ObsidianFolioPlugin extends Plugin {
 
   async ensureRuntimeReady(): Promise<void> {
     if (!this.runtime) return;
-    if (!this.runtimeReady) {
+    if (this.runtimeReady === null) {
       this.runtimeReady = this.runtime.init();
       this.runtimeReady.catch(() => {
         this.runtimeReady = null;
       });
     }
     await this.runtimeReady;
+  }
+
+  async clearAssetCache(): Promise<void> {
+    await this.runtime?.clearAssetCache();
   }
 
   private isMarkdown(file: TFile): boolean {
@@ -163,7 +167,7 @@ export default class ObsidianFolioPlugin extends Plugin {
     for (const leaf of leaves) {
       const view = leaf.view;
       if (!(view instanceof MarkdownView)) continue;
-      const container = (view as any).containerEl as HTMLElement | undefined;
+      const container = (view as unknown as { containerEl?: HTMLElement }).containerEl;
       if (!container) continue;
       const actions = container.querySelector('.view-actions');
       if (!actions || actions.querySelector(`[${HEADER_BTN_ATTR}]`)) continue;
@@ -191,7 +195,7 @@ export default class ObsidianFolioPlugin extends Plugin {
       active: true,
       state: { filePath: file.path },
     });
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
     if (leaf.view instanceof FolioBookView && leaf.view.engine?.currentFile?.path !== file.path) {
       await leaf.view.openNote(file);
     }
@@ -201,12 +205,12 @@ export default class ObsidianFolioPlugin extends Plugin {
     const mdLeaves = this.app.workspace.getLeavesOfType('markdown');
     const existing = mdLeaves.find((l) => (l.view as MarkdownView)?.file?.path === file.path);
     if (existing) {
-      this.app.workspace.revealLeaf(existing);
+      await this.app.workspace.revealLeaf(existing);
       return;
     }
     const leaf = this.app.workspace.getLeaf('split', 'vertical');
     await leaf.openFile(file);
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   async updateSettings(patch: Partial<FolioPluginSettings>): Promise<void> {
@@ -229,7 +233,7 @@ export default class ObsidianFolioPlugin extends Plugin {
   onunload(): void {
     // Clean up injected markdown header buttons
     for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
-      const container = (leaf.view as any)?.containerEl as HTMLElement | undefined;
+      const container = (leaf.view as unknown as { containerEl?: HTMLElement })?.containerEl;
       container?.querySelectorAll(`[${HEADER_BTN_ATTR}]`).forEach((el) => el.remove());
     }
     for (const view of this.getFolioViews()) {
@@ -239,6 +243,7 @@ export default class ObsidianFolioPlugin extends Plugin {
       }
     }
     void flushStore();
+    resetPrefStorage();
     this.runtime?.dispose();
     this.runtime = null;
     this.runtimeReady = null;
