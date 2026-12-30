@@ -4,11 +4,13 @@
 import { Notice, setIcon } from 'obsidian';
 import { clamp } from '@folio/anim';
 import type { LinkDescription } from '@folio/env';
+import { MARKER_COLORS } from '@folio/ink';
 import { LIGHTS, DIM, type Lighting } from '@folio/lighting';
 import { flagsOf } from '@folio/markers';
 import { WALLS } from '@folio/palette';
 import { PAPER_ORDER, PAPER_TYPES, fullSettings, describeWeight } from '@folio/paper';
 import type { ReaderBarState } from '@folio/reader';
+import { TABLES } from '@folio/table';
 import { CLOTHS, CLOTH_NAMES } from '@folio/textures';
 import { CURIOS, START, STEPS, STYLES, TYPES, lookFor } from '@folio/type/styles';
 import { wordsUnder } from '@folio/words';
@@ -95,6 +97,7 @@ export class BookUI {
   popMode: 'light' | 'goto' | null = null;
   private hideTimer: number | null = null;
   private toastTimer: number | null = null;
+  private placePickedRaf = 0;
   private candleMinutes = 25;
   private outline: BookOutlineItem[] = [];
   private draftChoice: BookChoice = {};
@@ -229,6 +232,16 @@ export class BookUI {
     markP.createSpan({ cls: 'folio-swatch-dot folio-swatch-pink' });
     const findSelBtn = this.makeIconBtn(this.pickedPop, 'search', 'Find in book');
     findSelBtn.dataset.act = 'find';
+    const dyeNextBtn = this.pickedPop.createEl('button', {
+      cls: 'folio-ib',
+      attr: { type: 'button', title: 'Change highlight color' },
+    });
+    dyeNextBtn.dataset.dye = 'next';
+    dyeNextBtn.createSpan({ cls: 'folio-swatch-dot' });
+    dyeNextBtn.hidden = true;
+    const dyeDelBtn = this.makeIconBtn(this.pickedPop, 'trash-2', 'Remove highlight');
+    dyeDelBtn.dataset.dye = 'none';
+    dyeDelBtn.hidden = true;
 
     // Side drawer (Contents / Style / Paper)
     this.drawer = this.root.createEl('aside', { cls: 'folio-drawer' });
@@ -351,12 +364,27 @@ export class BookUI {
       }
     });
 
-    // Word selection popover
+    // Word selection & tapped highlight popover
     this.pickedPop.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest('button');
       if (!btn) return;
       const act = btn.dataset.act;
       const mark = btn.dataset.mark;
+      const dye = btn.dataset.dye;
+      if (dye === 'none') {
+        r().dye(null);
+        if (this.drawerMode === 'toc' && this.tocTab === 'highlights') this.renderTocDrawer();
+        return;
+      }
+      if (dye === 'next') {
+        const lit = r().lit;
+        if (!lit) return;
+        const idx = MARKER_COLORS.findIndex((c) => c.id === lit.dye.id);
+        const next = MARKER_COLORS[(idx >= 0 ? idx + 1 : 0) % MARKER_COLORS.length];
+        r().dye(next);
+        if (this.drawerMode === 'toc' && this.tocTab === 'highlights') this.renderTocDrawer();
+        return;
+      }
       if (act === 'copy') this.copyPicked();
       else if (act === 'find') {
         const text = r().pickedText();
@@ -369,6 +397,7 @@ export class BookUI {
         }
       } else if (mark) {
         r().markPicked(mark);
+        if (this.drawerMode === 'toc' && this.tocTab === 'highlights') this.renderTocDrawer();
       }
     });
   }
@@ -527,20 +556,49 @@ export class BookUI {
     // Minimal MVP uses tray tool swatches directly.
   }
 
-  // ------------------------------------------------------------------ picked word popover
+  // ------------------------------------------------------------------ picked word / highlight popover
   showPicked(): void {
+    const lit = this.engine.reader?.lit || null;
+    for (const child of Array.from(this.pickedPop.children)) {
+      if (!child.instanceOf(HTMLElement)) continue;
+      if (child.dataset.act === 'copy') {
+        child.hidden = false;
+      } else if (child.dataset.dye) {
+        child.hidden = !lit;
+      } else {
+        child.hidden = !!lit;
+      }
+    }
+    if (lit) {
+      const dot = this.pickedPop.querySelector<HTMLElement>('[data-dye="next"] .folio-swatch-dot');
+      if (dot) dot.setCssProps({ background: lit.dye.ui });
+    }
     this.pickedPop.hidden = false;
     this.placePicked();
   }
 
   hidePicked(): void {
+    if (this.placePickedRaf) {
+      window.cancelAnimationFrame(this.placePickedRaf);
+      this.placePickedRaf = 0;
+    }
     this.pickedPop.hidden = true;
+    this.pickedPop.removeClass('is-unplaced');
   }
 
   placePicked(): void {
     if (this.pickedPop.hidden) return;
     const box = this.engine.reader?.pickedBox?.();
-    if (!box) return;
+    if (!box) {
+      this.pickedPop.addClass('is-unplaced');
+      if (this.placePickedRaf) window.cancelAnimationFrame(this.placePickedRaf);
+      this.placePickedRaf = window.requestAnimationFrame(() => {
+        this.placePickedRaf = 0;
+        this.placePicked();
+      });
+      return;
+    }
+    this.pickedPop.removeClass('is-unplaced');
     const w = this.pickedPop.offsetWidth || 160;
     const h = this.pickedPop.offsetHeight || 40;
     const cx = (box.l + box.r) / 2 - w / 2;
@@ -791,6 +849,7 @@ export class BookUI {
     });
     darkSw.addEventListener('click', () => {
       L.dark = !L.dark;
+      this.engine.reTheme();
       this.syncLight(L);
       this.renderLightPop();
     });
@@ -806,6 +865,20 @@ export class BookUI {
       });
       wallBtn.addEventListener('click', () => {
         this.engine.setWall(w.key);
+        this.renderLightPop();
+      });
+    }
+
+    this.lightPop.createDiv({ cls: 'folio-sec-label', text: 'Table' });
+    const tableRow = this.lightPop.createDiv({ cls: 'folio-grid-chips' });
+    for (const t of TABLES) {
+      const tableBtn = tableRow.createEl('button', {
+        cls: `folio-chip${this.engine.tableStyle === t.key ? ' is-active' : ''}`,
+        text: t.label,
+        attr: { type: 'button' },
+      });
+      tableBtn.addEventListener('click', () => {
+        this.engine.setTable(t.key);
         this.renderLightPop();
       });
     }
@@ -1208,5 +1281,9 @@ export class BookUI {
   dispose(): void {
     if (this.hideTimer !== null) window.clearTimeout(this.hideTimer);
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    if (this.placePickedRaf) {
+      window.cancelAnimationFrame(this.placePickedRaf);
+      this.placePickedRaf = 0;
+    }
   }
 }

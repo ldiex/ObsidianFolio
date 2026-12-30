@@ -56,6 +56,7 @@ function collectCoreAssetPaths() {
     'assets/bindings/cloth.webp',
     'assets/bindings/leather.webp',
     'assets/book/edges.webp',
+    'assets/oak.webp',
     'assets/type/han.txt',
     'assets/type/hyph-en.txt',
     'assets/type/libertinus-r.bin',
@@ -106,15 +107,34 @@ const workerBuildOptions = {
   logLevel: 'info',
 };
 
+const painterWorkerBuildOptions = {
+  entryPoints: [path.join(__dirname, 'src/painter-worker.ts')],
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2022',
+  write: false,
+  plugins: [folioResolvePlugin],
+  sourcemap: false,
+  minify: prod,
+  treeShaking: true,
+  logLevel: 'info',
+};
+
 const pdfWorkerCode = fs.readFileSync(path.join(ROOT, 'vendor/pdfjs/pdf.worker.min.mjs'), 'utf8');
 const mathJaxCode = fs.readFileSync(path.join(ROOT, 'vendor/mathjax/tex-svg-full.js'), 'utf8');
 const coreAssetsMap = buildCoreAssetsMap();
 
 let latestWorkerCode = '';
+let latestPainterWorkerCode = '';
 
 async function compileWorkerCode() {
-  const result = await esbuild.build(workerBuildOptions);
-  latestWorkerCode = result.outputFiles[0].text;
+  const [typesetRes, painterRes] = await Promise.all([
+    esbuild.build(workerBuildOptions),
+    esbuild.build(painterWorkerBuildOptions),
+  ]);
+  latestWorkerCode = typesetRes.outputFiles[0].text;
+  latestPainterWorkerCode = painterRes.outputFiles[0].text;
 }
 
 const VIRTUAL_NS = 'folio-virtual';
@@ -126,13 +146,16 @@ const folioVirtualAssetsPlugin = {
     });
 
     build.onResolve(
-      { filter: /^virtual:folio-(?:typeset-worker|pdf-worker|mathjax-svg|core-assets)$/ },
+      { filter: /^virtual:folio-(?:typeset-worker|painter-worker|pdf-worker|mathjax-svg|core-assets)$/ },
       (args) => ({ path: args.path, namespace: VIRTUAL_NS }),
     );
 
     build.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, (args) => {
       if (args.path === 'virtual:folio-typeset-worker') {
         return { contents: latestWorkerCode, loader: 'text' };
+      }
+      if (args.path === 'virtual:folio-painter-worker') {
+        return { contents: latestPainterWorkerCode, loader: 'text' };
       }
       if (args.path === 'virtual:folio-pdf-worker') {
         return { contents: pdfWorkerCode, loader: 'text' };

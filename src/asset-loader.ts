@@ -7,9 +7,11 @@
 import { loadMermaid, normalizePath, requestUrl, type App, type PluginManifest } from 'obsidian';
 import coreAssetsBase64 from 'virtual:folio-core-assets';
 import mathJaxCode from 'virtual:folio-mathjax-svg';
+import painterWorkerCode from 'virtual:folio-painter-worker';
 import pdfWorkerCode from 'virtual:folio-pdf-worker';
 import typesetWorkerCode from 'virtual:folio-typeset-worker';
 import { setAssetResolver, setAsyncAssetResolver } from '@folio/env';
+import { configurePainter } from '@folio/painter';
 import { configurePdfJs } from '@folio/pdfdoc';
 import { abandon, configureTypesetter } from '@folio/textbook';
 
@@ -174,6 +176,7 @@ export class PluginAssetRuntime {
   private inflight = new Map<string, Promise<Uint8Array | null>>();
   private loadedFonts: FontFace[] = [];
   private pdfWorkerUrl: string | null = null;
+  private painterWorkerUrl: string | null = null;
   private typesetWorkerUrl: string | null = null;
   private iframe: HTMLIFrameElement | null = null;
   private iframeReady: Promise<SandboxWindow> | null = null;
@@ -305,6 +308,14 @@ export class PluginAssetRuntime {
     this.blobUrls.push(this.pdfWorkerUrl);
     configurePdfJs({
       workerSrc: this.pdfWorkerUrl,
+    });
+
+    // Inlined self-contained classic IIFE background page painter worker via Blob URL
+    this.painterWorkerUrl = URL.createObjectURL(new Blob([painterWorkerCode], { type: 'text/javascript' }));
+    this.blobUrls.push(this.painterWorkerUrl);
+    configurePainter({
+      workerUrl: this.painterWorkerUrl,
+      pdfWorkerUrl: this.pdfWorkerUrl,
     });
 
     // Inlined self-contained classic IIFE typesetter worker via Blob URL
@@ -520,6 +531,7 @@ export class PluginAssetRuntime {
 
   dispose(): void {
     abandon();
+    configurePainter({ workerUrl: null, pdfWorkerUrl: null });
     configureTypesetter(null);
     setAssetResolver(null);
     setAsyncAssetResolver(null);
@@ -541,6 +553,7 @@ export class PluginAssetRuntime {
     this.byteCache.clear();
     this.inflight.clear();
     this.pdfWorkerUrl = null;
+    this.painterWorkerUrl = null;
     this.typesetWorkerUrl = null;
     if (typeof activeDocument !== 'undefined' && activeDocument.fonts) {
       for (const face of this.loadedFonts) {

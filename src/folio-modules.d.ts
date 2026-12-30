@@ -46,8 +46,19 @@ declare module 'three' {
     aspect: number;
     zoom: number;
     position: Vector3;
+    view: { enabled: boolean; offsetX: number; offsetY: number } | null;
     constructor(fov?: number, aspect?: number, near?: number, far?: number);
     updateProjectionMatrix(): void;
+    updateMatrixWorld(force?: boolean): void;
+    setViewOffset(
+      fullWidth: number,
+      fullHeight: number,
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+    ): void;
+    clearViewOffset(): void;
   }
 
   export interface WebGLRendererParameters {
@@ -168,11 +179,46 @@ declare module '@folio/env' {
 declare module '@folio/ink' {
   export type InkStroke = import('./types').InkStroke;
 
+  export interface MarkerColorDef {
+    id: string;
+    name: string;
+    rgb: [number, number, number];
+    a: number;
+    ui: string;
+  }
+
+  export const MARKER_COLORS: MarkerColorDef[];
+
   export interface InkSettingsController {
     reload(): void;
+    markerColor(id: string): MarkerColorDef;
   }
 
   export const inkSettings: InkSettingsController;
+}
+
+declare module '@folio/painter' {
+  export interface PainterConfig {
+    workerUrl?: string | null;
+    pdfWorkerUrl?: string | null;
+  }
+  export function configurePainter(cfg?: PainterConfig): void;
+}
+
+declare module '@folio/table' {
+  export interface TableDef {
+    key: import('./types').TableStyle;
+    label: string;
+  }
+  export const TABLES: TableDef[];
+  export class Table {
+    style: import('./types').TableStyle;
+    dark: boolean;
+    constructor(app: unknown);
+    set(style: import('./types').TableStyle, dark: boolean): void;
+    refresh(): void;
+  }
+  export function resetWood(): void;
 }
 
 declare module '@folio/lampshow' {
@@ -476,6 +522,8 @@ declare module '@folio/reader' {
     nums: { page(label: string, fallback: number): number | null } | null;
     search: SearchState | null;
     picked: unknown;
+    lit: { page: number; strokes: import('./types').InkStroke[]; dye: import('@folio/ink').MarkerColorDef } | null;
+    carrier: { step(busy: boolean): void } | null;
     zoomed: boolean;
     held: { remove(): void } | null;
     constructor(app: unknown);
@@ -517,6 +565,7 @@ declare module '@folio/reader' {
     pickedBox(): PickedBox | null;
     dropPicked(): void;
     markPicked(mark: string): void;
+    dye(color: import('@folio/ink').MarkerColorDef | null): void;
     lampFrame(): LampFrame;
     sheet?: import('./types').PaperSettings;
   }

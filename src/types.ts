@@ -1,4 +1,5 @@
 export type WallTheme = 'light' | 'dark' | 'color';
+export type TableStyle = 'none' | 'painted' | 'oak' | 'walnut' | 'leather';
 export type BindingKind = 'cloth' | 'leather';
 export type WikiLinkMode = 'book' | 'markdown';
 
@@ -30,6 +31,7 @@ export interface FolioPluginSettings {
   defaultStyle: string;
   defaultPaper: PaperSettings;
   defaultWall: WallTheme;
+  defaultTable: TableStyle;
   defaultBinding: BindingKind;
   autoReloadOnModify: boolean;
   modifyDebounceMs: number;
@@ -42,6 +44,7 @@ export const DEFAULT_SETTINGS: FolioPluginSettings = {
   defaultStyle: 'auto',
   defaultPaper: { type: 'wove' },
   defaultWall: 'light',
+  defaultTable: 'none',
   defaultBinding: 'cloth',
   autoReloadOnModify: true,
   modifyDebounceMs: 1200,

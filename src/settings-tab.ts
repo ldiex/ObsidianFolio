@@ -1,8 +1,9 @@
 import { Notice, PluginSettingTab, Setting, type App } from 'obsidian';
 import { PAPER_TYPES, PAPER_ORDER } from '@folio/paper';
+import { TABLES } from '@folio/table';
 import type FolioBookReaderPlugin from './main';
 import { clearPdfCache, saveSettingsState } from './plugin-store';
-import type { BindingKind, WallTheme, WikiLinkMode } from './types';
+import type { BindingKind, TableStyle, WallTheme, WikiLinkMode } from './types';
 
 const STYLE_OPTIONS: Record<string, string> = {
   auto: 'Auto (Handbook for Markdown notes)',
@@ -67,6 +68,19 @@ export class FolioSettingTab extends PluginSettingTab {
         dd.setValue(s.defaultWall || 'light').onChange(async (val) => {
           s.defaultWall = val as WallTheme;
           saveSettingsState({ defaultWall: s.defaultWall });
+          this.plugin.applySettingsToActiveView();
+          await this.plugin.flushAll();
+        });
+      });
+
+    new Setting(containerEl)
+      .setName('Default table surface')
+      .setDesc('Surface shown beneath the open physical book.')
+      .addDropdown((dd) => {
+        for (const t of TABLES) dd.addOption(t.key, t.label);
+        dd.setValue(s.defaultTable || 'none').onChange(async (val) => {
+          s.defaultTable = val as TableStyle;
+          saveSettingsState({ defaultTable: s.defaultTable });
           this.plugin.applySettingsToActiveView();
           await this.plugin.flushAll();
         });

@@ -19,6 +19,7 @@ import { fromType, reliefOf, resolvePaper, type ResolvedPaper } from '@folio/pap
 import { PaperMaps } from '@folio/papermaps';
 import { Reader, type LampFrame, type LocalizedPointerEvent, type ReaderBookEntry } from '@folio/reader';
 import { coverArt, spineArt } from '@folio/stamping';
+import { Table, TABLES, resetWood } from '@folio/table';
 import { coverPicture, luminance, printedTexture } from '@folio/textures';
 import { matchOutlinePage, parseWikiUrl } from '@folio/type/obsidian';
 import { resetScuffs, seedOf } from '@folio/years';
@@ -33,6 +34,7 @@ import type {
   NoteBookMeta,
   OpenNoteOptions,
   PaperSettings,
+  TableStyle,
   WallTheme,
 } from './types';
 
@@ -127,6 +129,8 @@ export class BookEngine {
   lamps!: LampShow;
   lighting!: Lighting;
   magnifier!: Loupe;
+  table!: Table;
+  tableStyle: TableStyle = 'none';
   shared!: { paper: PaperMaps; edges: THREE.Texture };
   shelf!: ShelfStub;
   reader!: Reader;
@@ -137,6 +141,7 @@ export class BookEngine {
   isTouch = false;
   penSeen = false;
   ctrlDown = false;
+  tapMs = 450;
   clock = 0;
   stepping = false;
   dirty = 3;
@@ -187,6 +192,7 @@ export class BookEngine {
     this.onSettingsChanged = opts.onSettingsChanged;
 
     this.theme = WALLS.some((w) => w.key === opts.settings.defaultWall) ? opts.settings.defaultWall : 'light';
+    this.tableStyle = TABLES.some((t) => t.key === opts.settings.defaultTable) ? opts.settings.defaultTable : 'none';
     this.libraryPaper = opts.settings.defaultPaper?.type ? { ...opts.settings.defaultPaper } : { type: 'wove' };
     this.livingWear = !!opts.settings.livingWear;
     this.strongThrough = !!opts.settings.strongThrough;
@@ -204,6 +210,8 @@ export class BookEngine {
 
     this.initRenderer();
     this.initScene();
+    this.table = new Table(this);
+    this.table.set(this.tableStyle, this.theme === 'dark');
     this.ui = new BookUI(this);
     this.initShelfStub();
     this.reader = new Reader(this);
@@ -276,7 +284,10 @@ export class BookEngine {
 
     const redraw = () => this.invalidate();
     const paper = new PaperMaps(this.renderer, { aniso: this.maxAniso, changed: redraw, relief: reliefOf });
-    void loadBindings(this.renderer, redraw);
+    void loadBindings(this.renderer, () => {
+      this.table?.refresh();
+      redraw();
+    });
     this.shared = { paper, edges: edgesPicture(this.maxAniso, redraw) };
   }
 
@@ -424,7 +435,10 @@ export class BookEngine {
   }
 
   repaint(): void {
-    void loadBindings(this.renderer, () => this.invalidate());
+    void loadBindings(this.renderer, () => {
+      this.table?.refresh();
+      this.invalidate();
+    });
     this.shared.paper.restore();
     this.lighting.beams.restore();
     this.reader.repaint();
@@ -487,10 +501,30 @@ export class BookEngine {
   setWall(theme: WallTheme): void {
     if (!WALLS.some((w) => w.key === theme)) return;
     this.theme = theme;
-    this.ui.setTheme(theme);
-    this.palette.set(theme, this.currentMeta?.look || null);
+    this.reTheme();
     this.onSettingsChanged?.({ defaultWall: theme });
+  }
+
+  reTheme(): void {
+    const effective: WallTheme = this.lighting?.dark && this.reader?.isOpen ? 'dark' : this.theme;
+    this.ui.setTheme(effective);
+    this.palette.set(effective, this.currentMeta?.look || null);
+    this.table?.set(this.tableStyle, effective === 'dark');
     this.invalidate();
+  }
+
+  setTable(style: TableStyle): void {
+    if (!TABLES.some((t) => t.key === style)) return;
+    this.tableStyle = style;
+    this.table?.set(style, this.theme === 'dark');
+    this.onSettingsChanged?.({ defaultTable: style });
+    this.invalidate();
+  }
+
+  flagTap(item: { flag?: { spread: number; front?: boolean } }): void {
+    if (item?.flag && this.reader?.isOpen) {
+      this.reader.jumpTo(item.flag.spread, item.flag.front ? 1 : 0);
+    }
   }
 
   setPaper(patch: Partial<PaperSettings> | null, isDefault = false): void {
@@ -572,6 +606,11 @@ export class BookEngine {
       this.theme = settings.defaultWall;
       this.ui.setTheme(this.theme);
       this.palette.set(this.theme, this.currentMeta?.look || null);
+    }
+    const nextTable: TableStyle = TABLES.some((t) => t.key === settings.defaultTable) ? settings.defaultTable : 'none';
+    if (nextTable !== this.tableStyle || this.table?.dark !== (this.theme === 'dark')) {
+      this.tableStyle = nextTable;
+      this.table?.set(this.tableStyle, this.theme === 'dark');
     }
     if (this.reader.isOpen) this.reader.applyPaper(false);
     this.invalidate();
@@ -1031,10 +1070,15 @@ export class BookEngine {
       this.ctrlDown = !!(e.ctrlKey || e.metaKey);
     };
 
+    const onDblClick = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
     this.canvas.addEventListener('pointerdown', onPointerDown);
     this.canvas.addEventListener('pointermove', onPointerMove);
     this.canvas.addEventListener('pointerup', onPointerUp);
     this.canvas.addEventListener('pointercancel', onPointerUp);
+    this.canvas.addEventListener('dblclick', onDblClick);
     this.canvas.addEventListener('wheel', onWheel, { passive: false });
     this.hostEl.addEventListener('keydown', onKeyDown);
     this.hostEl.addEventListener('keyup', onKeyUp);
@@ -1044,6 +1088,7 @@ export class BookEngine {
       this.canvas.removeEventListener('pointermove', onPointerMove);
       this.canvas.removeEventListener('pointerup', onPointerUp);
       this.canvas.removeEventListener('pointercancel', onPointerUp);
+      this.canvas.removeEventListener('dblclick', onDblClick);
       this.canvas.removeEventListener('wheel', onWheel);
       this.hostEl.removeEventListener('keydown', onKeyDown);
       this.hostEl.removeEventListener('keyup', onKeyUp);
@@ -1086,7 +1131,7 @@ export class BookEngine {
           e.preventDefault();
           return true;
         }
-        if (this.reader.picked) {
+        if (this.reader.picked || this.reader.lit) {
           this.reader.dropPicked();
           e.preventDefault();
           return true;
@@ -1137,6 +1182,18 @@ export class BookEngine {
     return false;
   }
 
+  aim(): boolean {
+    const cam = this.camera;
+    const z = this.reader.isOpen ? this.reader.zoom : 1;
+    const x = this.cameraBase.x + (this.reader.isOpen ? this.reader.pan.x : 0);
+    const y = this.cameraBase.y + (this.reader.isOpen ? this.reader.pan.y : 0);
+    if (cam.zoom === z && cam.position.x === x && cam.position.y === y) return false;
+    cam.zoom = z;
+    cam.position.set(x, y, this.cameraBase.z);
+    cam.updateProjectionMatrix();
+    return true;
+  }
+
   // ------------------------------------------------------------------ render loop
   private loop = (tms: number): void => {
     if (this.destroyed) return;
@@ -1162,16 +1219,7 @@ export class BookEngine {
       this.ui.syncLight(this.lighting);
     }
 
-    const cam = this.camera;
-    const z = this.reader.isOpen ? this.reader.zoom : 1;
-    const px = this.reader.isOpen ? this.reader.pan.x : 0;
-    const py = this.reader.isOpen ? this.reader.pan.y : 0;
-    if (cam.zoom !== z || cam.position.x !== this.cameraBase.x + px || cam.position.y !== this.cameraBase.y + py) {
-      cam.zoom = z;
-      cam.position.set(this.cameraBase.x + px, this.cameraBase.y + py, this.cameraBase.z);
-      cam.updateProjectionMatrix();
-      busy = true;
-    }
+    if (this.aim()) busy = true;
 
     if (busy) this.dirty = Math.max(this.dirty, 2);
     if (lightFps && !busy && this.dirty === 0 && t - this.lastRenderT >= 1 / (lightFps + 1)) {
@@ -1183,6 +1231,7 @@ export class BookEngine {
       this.dirty--;
       this.draw();
     }
+    if (this.reader.isOpen && this.reader.carrier) this.reader.carrier.step(busy);
   };
 
   draw(): void {
@@ -1242,6 +1291,7 @@ export class BookEngine {
     this.shared?.edges?.dispose();
     resetBindings();
     resetScuffs();
+    resetWood();
 
     this.ui?.dispose();
     this.renderer?.dispose();

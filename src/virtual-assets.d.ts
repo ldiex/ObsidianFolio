@@ -3,6 +3,11 @@ declare module 'virtual:folio-typeset-worker' {
   export default code;
 }
 
+declare module 'virtual:folio-painter-worker' {
+  const code: string;
+  export default code;
+}
+
 declare module 'virtual:folio-pdf-worker' {
   const code: string;
   export default code;

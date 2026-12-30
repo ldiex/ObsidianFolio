@@ -227,9 +227,23 @@ def greet(name):
 - [x] Callout 与代码块
 `,
   },
+  {
+    name: '生僻字回归.md',
+    expectLinks: 0,
+    expectImgs: 0,
+    maxMs: 5000,
+    md: `---
+title: 生僻字与括号回归
+folio-style: handbook
+---
+
+生僻字测试𠀀（括号）与「引号」，以及另一个扩B汉字𠮷（测试）。
+`,
+  },
 ];
 
 for (const fx of fixtures) {
+  const t0 = performance.now();
   const fm = parseFrontmatter(fx.md);
   const expanded = expandEmbeds(fx.md, {
     fromPath: fx.name,
@@ -243,6 +257,10 @@ for (const fx of fixtures) {
   const composer = look.columnar ? new Columns(story, look, type) : new Book(story, look, type, hyphens);
   const made = composer.make({});
   const pdfBytes = await made.pdf.save();
+  const elapsedMs = performance.now() - t0;
+  if (fx.maxMs) {
+    assert.ok(elapsedMs < fx.maxMs, `${fx.name} took too long (${elapsedMs.toFixed(0)} ms >= ${fx.maxMs} ms)`);
+  }
   assert.ok(pdfBytes.byteLength > 2000, `PDF too small for ${fx.name}`);
   const doc = await openPdf(pdfBytes);
   try {
