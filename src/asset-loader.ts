@@ -1,12 +1,12 @@
 // Plugin runtime for 3-file bundled execution:
-// - Inlined plain-text workers (typesetter, PDF.js) and MathJax SVG via Blob URLs
+// - Inlined plain-text workers (typesetter, PDF.js) via Blob URLs
+// - Bundled mathjax-full ESM TeX -> SVG renderer (zero runtime <script> injection)
 // - Inlined core visual textures, fonts, and essential Latin/CJK typography packs
 // - On-demand pure static data downloads (.webp, .bin, .txt) via requestUrl, cached in plugin cache/
 // - Mermaid rendering delegated to Obsidian's built-in loadMermaid()
 
 import { loadMermaid, normalizePath, requestUrl, type App, type PluginManifest } from 'obsidian';
 import coreAssetsBase64 from 'virtual:folio-core-assets';
-import mathJaxCode from 'virtual:folio-mathjax-svg';
 import painterWorkerCode from 'virtual:folio-painter-worker';
 import pdfWorkerCode from 'virtual:folio-pdf-worker';
 import typesetWorkerCode from 'virtual:folio-typeset-worker';
@@ -14,6 +14,7 @@ import { setAssetResolver, setAsyncAssetResolver } from '@folio/env';
 import { configurePainter } from '@folio/painter';
 import { configurePdfJs } from '@folio/pdfdoc';
 import { abandon, configureTypesetter } from '@folio/textbook';
+import { MATH_CJK_FONT, MathRenderer } from './math-renderer';
 import { resetUiPictures } from './ui-pictures';
 
 interface RasterResult {
@@ -30,9 +31,6 @@ interface RasterResult {
 
 const REMOTE_ASSET_BASE = 'https://raw.githubusercontent.com/ldiex/ObsidianFolio/main/folio/';
 const ALLOWED_REMOTE_ASSET = /^assets\/(?:paper|type)\/[a-zA-Z0-9._-]+\.(?:webp|bin|txt)$/;
-
-const MATH_CJK_FONT =
-  '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "SimSun", "STSong", "PingFang SC", "Microsoft YaHei", serif';
 
 const FONT_DEFS = [
   { family: 'Folio Serif', file: 'fonts/folio-serif.woff2', style: 'normal', weight: '400' },
@@ -151,22 +149,6 @@ async function svgToImage(
   }
 }
 
-interface MathJaxApi {
-  tex2svgPromise?: (tex: string, opts: { display: boolean; em: number; ex: number; containerWidth: number }) => Promise<Element | null>;
-  tex2svg: (tex: string, opts: { display: boolean; em: number; ex: number; containerWidth: number }) => Element | null;
-  texReset?: () => void;
-  startup?: { promise?: Promise<void> };
-}
-
-interface SandboxWindow extends Window {
-  MathJax?: Partial<MathJaxApi> & {
-    tex?: Record<string, unknown>;
-    svg?: Record<string, unknown>;
-    startup?: { typeset?: boolean; promise?: Promise<void> };
-  };
-  XMLSerializer: typeof XMLSerializer;
-}
-
 export class PluginAssetRuntime {
   private app: App;
   private pluginDir: string;
@@ -179,9 +161,7 @@ export class PluginAssetRuntime {
   private pdfWorkerUrl: string | null = null;
   private painterWorkerUrl: string | null = null;
   private typesetWorkerUrl: string | null = null;
-  private iframe: HTMLIFrameElement | null = null;
-  private iframeReady: Promise<SandboxWindow> | null = null;
-  private mathReady: Promise<MathJaxApi> | null = null;
+  private mathRenderer: MathRenderer | null = null;
   private mmdSeq = 0;
 
   constructor(app: App, manifest: PluginManifest) {
@@ -358,89 +338,12 @@ export class PluginAssetRuntime {
     );
   }
 
-  private ensureSandboxIframe(): Promise<SandboxWindow> {
-    if (this.iframeReady !== null) return this.iframeReady;
-    this.iframeReady = new Promise<SandboxWindow>((resolve, reject) => {
-      const iframe = activeDocument.body.createEl('iframe', {
-        cls: 'folio-math-sandbox',
-        attr: { 'aria-hidden': 'true', tabindex: '-1' },
-      });
-      iframe.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;font-size:16px;font-family:${MATH_CJK_FONT};}</style></head><body></body></html>`;
-      iframe.onload = () => {
-        if (iframe.contentWindow) resolve(iframe.contentWindow as SandboxWindow);
-        else reject(new Error('Sandbox iframe window unavailable'));
-      };
-      iframe.onerror = () => reject(new Error('Failed to create MathJax sandbox iframe'));
-      this.iframe = iframe;
-    });
-    this.iframeReady.catch(() => {
-      this.iframeReady = null;
-    });
-    return this.iframeReady;
-  }
-
-  private async injectMathJaxIntoIframe(win: SandboxWindow): Promise<void> {
-    const url = URL.createObjectURL(new Blob([mathJaxCode], { type: 'text/javascript' }));
-    this.blobUrls.push(url);
-    await new Promise<void>((resolve, reject) => {
-      const script = win.document.createElement('script');
-      script.src = url;
-      script.async = true;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('Failed to execute MathJax SVG in sandbox'));
-      win.document.head.appendChild(script);
-    });
-  }
-
-  private loadMathJax(): Promise<MathJaxApi> {
-    if (this.mathReady !== null) return this.mathReady;
-    this.mathReady = (async () => {
-      const win = await this.ensureSandboxIframe();
-      if (!win.MathJax || !win.MathJax.tex2svgPromise) {
-        win.MathJax = {
-          tex: {
-            inlineMath: [
-              ['$', '$'],
-              ['\\(', '\\)'],
-            ],
-            displayMath: [
-              ['$$', '$$'],
-              ['\\[', '\\]'],
-            ],
-            processEscapes: true,
-          },
-          svg: { fontCache: 'none', unknownFamily: MATH_CJK_FONT },
-          startup: { typeset: false },
-        };
-        await this.injectMathJaxIntoIframe(win);
-        const startupPromise = win.MathJax?.startup?.promise;
-        if (startupPromise !== undefined) await startupPromise;
-      }
-      return win.MathJax as MathJaxApi;
-    })();
-    this.mathReady.catch(() => {
-      this.mathReady = null;
-    });
-    return this.mathReady;
-  }
-
   private async renderMath(tex: string, display: boolean): Promise<RasterResult | null> {
-    const mj = await this.loadMathJax();
-    const renderNode = async () => {
-      const opts = { display: !!display, em: 16, ex: 8, containerWidth: 1200 };
-      return mj.tex2svgPromise ? await mj.tex2svgPromise(tex, opts) : mj.tex2svg(tex, opts);
-    };
-    let node = await renderNode();
-    let errEl = node?.querySelector('[data-mjx-error]');
-    if (errEl && /multiply defined/i.test(errEl.getAttribute('data-mjx-error') || '') && mj.texReset) {
-      mj.texReset();
-      node = await renderNode();
-      errEl = node?.querySelector('[data-mjx-error]');
+    if (!this.mathRenderer) {
+      this.mathRenderer = new MathRenderer();
     }
-    if (!node || errEl) return null;
-    const orig = node.querySelector('svg');
-    if (!orig) return null;
-    const svg = orig.cloneNode(true) as SVGElement;
+    const svg = this.mathRenderer.convertToSvgElement(tex, display);
+    if (!svg) return null;
     svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     svg.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
     svg.setAttribute('color', '#1a1917');
@@ -467,8 +370,7 @@ export class PluginAssetRuntime {
     for (const t of Array.from(svg.querySelectorAll('text'))) {
       if (!t.getAttribute('font-family')) t.setAttribute('font-family', MATH_CJK_FONT);
     }
-    const win = await this.ensureSandboxIframe();
-    const xml = new win.XMLSerializer().serializeToString(svg).replace(/currentColor/g, '#1a1917');
+    const xml = new XMLSerializer().serializeToString(svg).replace(/currentColor/g, '#1a1917');
     const pic = await svgToImage(xml, pxW, pxH, { transparent: true });
     return { ...pic, math: true, ptW, exH: hEx, valign: vEx };
   }
@@ -537,12 +439,8 @@ export class PluginAssetRuntime {
     configureTypesetter(null);
     setAssetResolver(null);
     setAsyncAssetResolver(null);
-    if (this.iframe) {
-      this.iframe.remove();
-      this.iframe = null;
-    }
-    this.iframeReady = null;
-    this.mathReady = null;
+    this.mathRenderer?.dispose();
+    this.mathRenderer = null;
     for (const url of this.blobUrls) {
       try {
         URL.revokeObjectURL(url);

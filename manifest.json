@@ -1,8 +1,8 @@
 {
   "id": "folio-book-reader",
   "name": "Folio Book Reader",
-  "version": "0.1.1",
-  "minAppVersion": "1.5.0",
+  "version": "0.1.2",
+  "minAppVersion": "1.7.2",
   "description": "Read any Markdown note as a realistic 3D physical book with print typesetting, paper textures, lighting, bookmarks, and highlights.",
   "author": "ldiex",
   "authorUrl": "https://github.com/ldiex",

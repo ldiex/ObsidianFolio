@@ -1,6 +1,7 @@
 // Visual preview helpers backed by inlined UI sprite sheets (zero relative CSS URLs, zero innerHTML).
-// - applySpriteTile: maps a tile inside a horizontal strip sprite (lights, papers, tables, skins, faces)
+// - applySpriteTile: maps a tile inside a horizontal strip sprite (lights, papers, tables, skins)
 // - applyBindingSwatch: tints cloth/leather texture swatch from bindings.webp
+// - drawFaceGlyph: renders tinted typeface preview glyphs from faces.webp onto <canvas>
 // - drawTool: Blender-rendered tray tools (tray.webp) recolored in linear RGB
 
 import { assetUrl } from '@folio/env';
@@ -25,7 +26,6 @@ export type ToolSpriteKind = 'pen' | 'pencil' | 'marker' | 'eraser';
 
 export interface SpriteTileOptions {
   over?: number;
-  mode?: 'bg' | 'mask';
   autoHeight?: boolean;
 }
 
@@ -44,19 +44,11 @@ export function applySpriteTile(
   const sizeY = opts.autoHeight ? 'auto' : `${+(z * 100).toFixed(2)}%`;
   const posX = count > 1 ? (((index * z + over) / (count * z - 1)) * 100).toFixed(3) : '50';
   const posY = over ? '50%' : '0%';
-  if (opts.mode === 'mask') {
-    el.setCssProps({
-      '--m': `url("${url}")`,
-      '--s': `${sizeX}% ${sizeY}`,
-      '--at': `${posX}% ${posY}`,
-    });
-  } else {
-    el.setCssProps({
-      'background-image': `url("${url}")`,
-      'background-size': `${sizeX}% ${sizeY}`,
-      'background-position': `${posX}% ${posY}`,
-    });
-  }
+  el.setCssProps({
+    '--folio-bg-img': `url("${url}")`,
+    '--folio-bg-size': `${sizeX}% ${sizeY}`,
+    '--folio-bg-pos': `${posX}% ${posY}`,
+  });
 }
 
 export function applyBindingSwatch(el: HTMLElement, kind: 'cloth' | 'leather', clothHex: string): void {
@@ -65,11 +57,62 @@ export function applyBindingSwatch(el: HTMLElement, kind: 'cloth' | 'leather', c
   if (url) {
     el.setCssProps({
       '--folio-cloth': clothHex,
-      'background-image': `url("${url}")`,
+      '--folio-cloth-img': `url("${url}")`,
     });
   } else {
     el.setCssProps({ '--folio-cloth': clothHex });
   }
+}
+
+// ------------------------------------------------------------------ typeface preview glyphs
+let faceSheetPromise: Promise<HTMLImageElement> | null = null;
+
+function loadFaceSheet(): Promise<HTMLImageElement> {
+  if (faceSheetPromise !== null) return faceSheetPromise;
+  const url = assetUrl('assets/ui/faces.webp');
+  if (!url) return Promise.reject(new Error('faces.webp unavailable'));
+  faceSheetPromise = (async () => {
+    const im = new Image();
+    im.src = url;
+    await im.decode();
+    return im;
+  })();
+  faceSheetPromise.catch(() => {
+    faceSheetPromise = null;
+  });
+  return faceSheetPromise;
+}
+
+export async function drawFaceGlyph(
+  canvas: HTMLCanvasElement,
+  index: number,
+  color: string,
+): Promise<void> {
+  if (index < 0 || index >= FACE_TILES.length) return;
+  const key = `${index}:${color}`;
+  if (canvas.dataset.key === key) return;
+  canvas.dataset.key = key;
+  let im: HTMLImageElement;
+  try {
+    im = await loadFaceSheet();
+  } catch {
+    return;
+  }
+  if (canvas.dataset.key !== key) return;
+  const tw = Math.floor(im.width / FACE_TILES.length);
+  const th = im.height;
+  if (tw <= 0 || th <= 0) return;
+  canvas.width = tw;
+  canvas.height = th;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, tw, th);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(im, index * tw, 0, tw, th, 0, 0, tw, th);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, tw, th);
+  ctx.globalCompositeOperation = 'source-over';
 }
 
 // ------------------------------------------------------------------ Blender-rendered tray tools
@@ -157,4 +200,5 @@ export async function drawTool(
 
 export function resetUiPictures(): void {
   sheetPromise = null;
+  faceSheetPromise = null;
 }

@@ -24,7 +24,7 @@ These bundled third-party components keep their own licences:
                         maps and standard fonts have licences of their own
                         (folio/vendor/pdfjs/cmaps/LICENSE,
                         folio/vendor/pdfjs/standard_fonts/LICENSE_*)
-  folio/vendor/mathjax  MathJax, Apache License 2.0
+  mathjax-full (npm)    MathJax, Apache License 2.0
   folio/vendor/mermaid  Mermaid, MIT License
   folio/fonts           the interface's typefaces, SIL Open Font License 1.1
                         (folio/fonts/LICENSE-*.txt)

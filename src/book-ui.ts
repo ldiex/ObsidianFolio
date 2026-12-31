@@ -23,6 +23,7 @@ import {
   TABLE_TILES,
   applyBindingSwatch,
   applySpriteTile,
+  drawFaceGlyph,
   drawTool,
   type ToolSpriteKind,
 } from './ui-pictures';
@@ -431,6 +432,19 @@ export class BookUI {
   // ------------------------------------------------------------------ Reader host UI interface
   setTheme(theme: WallTheme): void {
     this.root.dataset.theme = theme;
+    if (this.drawerMode === 'style' && !this.drawer.hidden) {
+      window.requestAnimationFrame(() => this.repaintFaceGlyphs());
+    }
+  }
+
+  private repaintFaceGlyphs(): void {
+    const fg = getComputedStyle(this.root).getPropertyValue('--fg').trim() || '#1a1917';
+    for (const canvas of Array.from(this.drawerBody.querySelectorAll<HTMLCanvasElement>('canvas.folio-face-glyph'))) {
+      const idx = parseInt(canvas.dataset.faceIdx || '', 10);
+      if (Number.isInteger(idx) && idx >= 0) {
+        void drawFaceGlyph(canvas, idx, fg);
+      }
+    }
   }
 
   setBookTitle(title: string): void {
@@ -454,7 +468,7 @@ export class BookUI {
     this.loadingEl.hidden = false;
     this.loadingTitle.setText(title);
     const pct = Math.round(clamp(fraction, 0.03, 1) * 100);
-    this.loadingFill.setCssProps({ width: `${pct}%` });
+    this.loadingFill.setCssProps({ '--folio-pct': `${pct}%` });
   }
 
   hideLoading(): void {
@@ -591,7 +605,7 @@ export class BookUI {
     const h = this.linkTip.offsetHeight || 28;
     const px = Math.round(clamp(x + 12, 8, Math.max(8, this.engine.width - w - 8)));
     const py = Math.round(clamp(y + 16, 8, Math.max(8, this.engine.height - h - 8)));
-    this.linkTip.setCssProps({ transform: `translate(${px}px, ${py}px)` });
+    this.linkTip.setCssProps({ '--folio-tip-x': `${px}px`, '--folio-tip-y': `${py}px` });
   }
 
   hideLinkTip(): void {
@@ -605,8 +619,7 @@ export class BookUI {
   // ------------------------------------------------------------------ picked word / highlight popover
   showPicked(): void {
     const lit = this.engine.reader?.lit || null;
-    for (const child of Array.from(this.pickedPop.children)) {
-      if (!child.instanceOf(HTMLElement)) continue;
+    for (const child of Array.from(this.pickedPop.querySelectorAll('button'))) {
       if (child.dataset.act === 'copy') {
         child.hidden = false;
       } else if (child.dataset.dye) {
@@ -617,7 +630,7 @@ export class BookUI {
     }
     if (lit) {
       const dot = this.pickedPop.querySelector<HTMLElement>('[data-dye="next"] .folio-swatch-dot');
-      if (dot) dot.setCssProps({ background: lit.dye.ui });
+      if (dot) dot.setCssProps({ '--folio-dye': lit.dye.ui });
     }
     this.pickedPop.hidden = false;
     this.placePicked();
@@ -651,8 +664,8 @@ export class BookUI {
     const top = box.t - h - 10;
     const py = top >= 48 ? top : box.b + 10;
     this.pickedPop.setCssProps({
-      left: `${Math.round(clamp(cx, 8, Math.max(8, this.engine.width - w - 8)))}px`,
-      top: `${Math.round(clamp(py, 8, Math.max(8, this.engine.height - h - 8)))}px`,
+      '--folio-pop-x': `${Math.round(clamp(cx, 8, Math.max(8, this.engine.width - w - 8)))}px`,
+      '--folio-pop-y': `${Math.round(clamp(py, 8, Math.max(8, this.engine.height - h - 8)))}px`,
     });
   }
 
@@ -726,7 +739,7 @@ export class BookUI {
   placePop(): void {
     if (this.popMode === 'goto' && !this.gotoPop.hidden) {
       const left = Math.round(clamp(this.engine.width / 2 - 120, 10, Math.max(10, this.engine.width - 250)));
-      this.gotoPop.setCssProps({ left: `${left}px` });
+      this.gotoPop.setCssProps({ '--folio-goto-x': `${left}px` });
     }
     if (!this.pickedPop.hidden) this.placePicked();
   }
@@ -965,7 +978,7 @@ export class BookUI {
         },
       });
       const bgColor = w.bg || (metaLook ? themePalette(metaLook).bg : '#3a4a3f');
-      wallBtn.setCssProps({ background: bgColor });
+      wallBtn.setCssProps({ '--folio-wall': bgColor });
       wallBtn.addEventListener('click', () => {
         this.engine.setWall(w.key);
         this.renderLightPop();
@@ -1070,7 +1083,7 @@ export class BookUI {
           cls: 'folio-list-item',
           attr: { type: 'button' },
         });
-        item.setCssProps({ 'padding-left': `${10 + (o.depth || 0) * 14}px` });
+        item.setCssProps({ '--folio-indent': `${10 + (o.depth || 0) * 14}px` });
         item.createSpan({ cls: 'folio-item-title', text: o.title });
         item.createSpan({ cls: 'folio-item-meta', text: o.page ? reader.pageName(o.page) : '' });
         item.addEventListener('click', () => {
@@ -1232,8 +1245,10 @@ export class BookUI {
             cls: 'folio-face-btn',
             attr: { type: 'button', role: 'radio', 'aria-checked': String(look.type === k) },
           });
-          const glyph = btn.createSpan({ cls: 'folio-face-glyph' });
-          applySpriteTile(glyph, 'faces', tileIdx, FACE_TILES.length, { mode: 'mask' });
+          const glyph = btn.createEl('canvas', { cls: 'folio-face-glyph' });
+          glyph.dataset.faceIdx = String(tileIdx);
+          const fg = getComputedStyle(this.root).getPropertyValue('--fg').trim() || '#1a1917';
+          void drawFaceGlyph(glyph, tileIdx, fg);
           btn.createEl('small', { text: TYPES[k].name });
           btn.addEventListener('click', () => applyChoice({ type: k }));
         } else {

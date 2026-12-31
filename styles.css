@@ -62,18 +62,6 @@
   cursor: crosshair;
 }
 
-.folio-math-sandbox {
-  position: fixed;
-  left: -10000px;
-  top: -10000px;
-  width: 1200px;
-  height: 800px;
-  border: 0;
-  opacity: 0;
-  pointer-events: none;
-  z-index: -1;
-}
-
 .folio-book-root canvas.held {
   position: absolute;
   inset: 0;
@@ -294,6 +282,7 @@
 
 .folio-book-root .folio-goto-pop {
   bottom: 84px;
+  left: var(--folio-goto-x, 0px);
   width: 240px;
 }
 
@@ -322,11 +311,17 @@
 }
 
 .folio-book-root .folio-picked {
+  left: var(--folio-pop-x, 0px);
+  top: var(--folio-pop-y, 0px);
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 4px;
   border-radius: 999px;
+}
+
+.folio-book-root .folio-picked [data-dye='next'] .folio-swatch-dot {
+  background: var(--folio-dye);
 }
 
 .folio-book-root .folio-picked.is-unplaced {
@@ -488,6 +483,9 @@
   border: 0;
   border-radius: 10px;
   background-color: transparent;
+  background-image: var(--folio-bg-img);
+  background-size: var(--folio-bg-size);
+  background-position: var(--folio-bg-pos);
   background-repeat: no-repeat;
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
   cursor: pointer;
@@ -533,6 +531,7 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
+  background: var(--folio-wall);
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.28);
   cursor: pointer;
   transition: transform 0.15s ease;
@@ -630,6 +629,7 @@
   height: 50px;
   border-radius: 10px;
   background-color: var(--folio-cloth, #6b2238);
+  background-image: var(--folio-cloth-img);
   background-size: 200% 100%;
   background-position: 0 0;
   background-blend-mode: multiply;
@@ -670,31 +670,30 @@
 
 .folio-book-root .folio-face-glyph {
   display: block;
+  width: 100%;
   height: 36px;
-  background: currentColor;
-  -webkit-mask: var(--m) var(--at) / var(--s) no-repeat;
-  mask: var(--m) var(--at) / var(--s) no-repeat;
 }
 
 /* Realistic Blender-rendered tray tools */
 .folio-book-root .folio-tray-grp.folio-tools {
   height: 46px;
   padding: 0 6px;
+  align-items: flex-end;
   overflow: visible;
-  clip-path: inset(-44px 0 0 0);
 }
 
 .folio-book-root .folio-tools .folio-tool-btn {
   position: relative;
   width: 38px;
-  height: 46px;
+  height: 68px;
   min-width: 38px;
+  margin-top: -22px;
   padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: 0 0 12px 12px;
   background: transparent;
   box-shadow: none;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .folio-book-root .folio-tools .folio-tool-btn:hover,
@@ -706,7 +705,7 @@
 .folio-book-root .folio-tools .folio-tool-canvas {
   position: absolute;
   left: 1px;
-  top: 0;
+  top: 22px;
   width: 36px;
   height: 78px;
   transform: translateY(10px);
@@ -850,6 +849,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 8px;
+  padding-left: var(--folio-indent, 8px);
   height: auto;
   border: 0;
   border-radius: 8px;
@@ -921,6 +921,7 @@
   position: absolute;
   top: 0;
   left: 0;
+  transform: translate(var(--folio-tip-x, 0px), var(--folio-tip-y, 0px));
   max-width: 320px;
   padding: 5px 10px;
   border-radius: 8px;
@@ -1002,7 +1003,7 @@
 
 .folio-book-root .folio-loading-fill {
   height: 100%;
-  width: 5%;
+  width: var(--folio-pct, 5%);
   background: var(--fg);
   border-radius: 999px;
   transition: width 0.16s ease;
@@ -1024,6 +1025,13 @@
   45% { transform: translateX(-10px); }
 }
 
+.folio-book-root .folio-ib[hidden],
+.folio-book-root .folio-finder[hidden],
+.folio-book-root .folio-pop[hidden],
+.folio-book-root .folio-drawer[hidden],
+.folio-book-root .folio-link-tip[hidden],
+.folio-book-root .folio-toast[hidden],
+.folio-book-root .folio-loading[hidden],
 .folio-book-root [hidden] {
-  display: none !important;
+  display: none;
 }

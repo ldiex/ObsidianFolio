@@ -91,7 +91,9 @@ function buildCoreAssetsMap() {
     if (!fs.existsSync(full)) {
       throw new Error(`Missing core asset required for 3-file bundle: ${rel}`);
     }
-    out[rel] = fs.readFileSync(full).toString('base64');
+    out[rel] = rel.endsWith('.txt')
+      ? Buffer.from(fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n'), 'utf8').toString('base64')
+      : fs.readFileSync(full).toString('base64');
   }
   return out;
 }
@@ -124,8 +126,7 @@ const painterWorkerBuildOptions = {
   logLevel: 'info',
 };
 
-const pdfWorkerCode = fs.readFileSync(path.join(ROOT, 'vendor/pdfjs/pdf.worker.min.mjs'), 'utf8');
-const mathJaxCode = fs.readFileSync(path.join(ROOT, 'vendor/mathjax/tex-svg-full.js'), 'utf8');
+const pdfWorkerCode = fs.readFileSync(path.join(ROOT, 'vendor/pdfjs/pdf.worker.min.mjs'), 'utf8').replace(/\r\n/g, '\n');
 const coreAssetsMap = buildCoreAssetsMap();
 
 let latestWorkerCode = '';
@@ -149,7 +150,7 @@ const folioVirtualAssetsPlugin = {
     });
 
     build.onResolve(
-      { filter: /^virtual:folio-(?:typeset-worker|painter-worker|pdf-worker|mathjax-svg|core-assets)$/ },
+      { filter: /^virtual:folio-(?:typeset-worker|painter-worker|pdf-worker|core-assets)$/ },
       (args) => ({ path: args.path, namespace: VIRTUAL_NS }),
     );
 
@@ -162,9 +163,6 @@ const folioVirtualAssetsPlugin = {
       }
       if (args.path === 'virtual:folio-pdf-worker') {
         return { contents: pdfWorkerCode, loader: 'text' };
-      }
-      if (args.path === 'virtual:folio-mathjax-svg') {
-        return { contents: mathJaxCode, loader: 'text' };
       }
       if (args.path === 'virtual:folio-core-assets') {
         return { contents: JSON.stringify(coreAssetsMap), loader: 'json' };

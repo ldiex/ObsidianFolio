@@ -48,20 +48,24 @@ function ask(msg, step = null) {
         return;
       }
       if (data.math) {
-        const fn = (_config && _config.renderMath) || rasterizeMath;
-        const got = await fn(data.tex, data.display).catch((e) => {
-          console.warn('math render failed', data.tex, e);
-          return null;
-        });
+        const got =
+          _config && _config.renderMath
+            ? await _config.renderMath(data.tex, data.display).catch((e) => {
+                console.warn('math render failed', data.tex, e);
+                return null;
+              })
+            : null;
         worker.postMessage({ mathed: data.math, got });
         return;
       }
       if (data.mermaid) {
-        const fn = (_config && _config.renderMermaid) || rasterizeMermaid;
-        const got = await fn(data.code).catch((e) => {
-          console.warn('mermaid render failed', e);
-          return null;
-        });
+        const got =
+          _config && _config.renderMermaid
+            ? await _config.renderMermaid(data.code).catch((e) => {
+                console.warn('mermaid render failed', e);
+                return null;
+              })
+            : null;
         worker.postMessage({ mermaided: data.mermaid, got });
         return;
       }
@@ -160,215 +164,6 @@ async function canvasOf(bytes, type, large, drawn = 0) {
 }
 /** An EPUB's cover, as a canvas; null if it can't be shown. */
 export const coverOf = (made) => (made.cover ? canvasOf(made.cover.bytes, made.cover.type, 1500, 1400).catch(() => null) : Promise.resolve(null));
-
-// ------------------------------------------------------------------ LaTeX (MathJax) & Mermaid rasterizers
-const MATH_CJK_FONT =
-  '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "SimSun", "STSong", "PingFang SC", "Microsoft YaHei", serif';
-
-let mjReady = null;
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const el = document.createElement('script');
-    el.src = src;
-    el.async = true;
-    el.onload = resolve;
-    el.onerror = () => reject(new Error('Failed to load ' + src));
-    document.head.appendChild(el);
-  });
-}
-
-function loadMathJax() {
-  if (!mjReady) {
-    mjReady = (async () => {
-      if (!window.MathJax || !window.MathJax.tex2svgPromise) {
-        window.MathJax = {
-          tex: {
-            inlineMath: [['$', '$'], ['\\(', '\\)']],
-            displayMath: [['$$', '$$'], ['\\[', '\\]']],
-            processEscapes: true,
-          },
-          svg: { fontCache: 'none', unknownFamily: MATH_CJK_FONT },
-          startup: { typeset: false },
-        };
-        await loadScript(new URL('../vendor/mathjax/tex-svg-full.js', import.meta.url).href);
-        if (window.MathJax.startup && window.MathJax.startup.promise) await window.MathJax.startup.promise;
-      }
-      return window.MathJax;
-    })();
-    mjReady.catch(() => (mjReady = null));
-  }
-  return mjReady;
-}
-
-const parseEx = (s) => {
-  const m = String(s || '').match(/(-?[\d.]+)ex/i);
-  return m ? parseFloat(m[1]) : 0;
-};
-
-async function svgToImage(svgText, widthPx, heightPx, { greyOnly = false, transparent = false } = {}) {
-  const url = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }));
-  try {
-    const im = new Image();
-    im.src = url;
-    await im.decode();
-    const c = document.createElement('canvas');
-    c.width = Math.max(2, Math.round(widthPx));
-    c.height = Math.max(2, Math.round(heightPx));
-    const ctx = c.getContext('2d', { willReadFrequently: true });
-    if (transparent) {
-      ctx.clearRect(0, 0, c.width, c.height);
-    } else {
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, c.width, c.height);
-    }
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(im, 0, 0, c.width, c.height);
-    const px = ctx.getImageData(0, 0, c.width, c.height).data;
-    if (transparent) {
-      const len = c.width * c.height;
-      const mask = new Uint8Array(len);
-      let grey = true;
-      for (let i = 0, o = 0; i < px.length; i += 4, o++) {
-        const a = px[i + 3];
-        mask[o] = a;
-        if (grey && a > 8 && Math.abs(px[i] - px[i + 1]) + Math.abs(px[i + 1] - px[i + 2]) > 16) grey = false;
-      }
-      if (greyOnly || grey) {
-        const out = new Uint8Array(len);
-        for (let i = 0, o = 0; i < px.length; i += 4, o++) {
-          out[o] = px[i + 3] === 0 ? 26 : Math.round(0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);
-        }
-        return { w: c.width, h: c.height, grey: out, mask };
-      }
-      const rgb = new Uint8Array(len * 3);
-      for (let i = 0, o = 0; i < px.length; i += 4, o += 3) {
-        if (px[i + 3] === 0) {
-          rgb[o] = 26;
-          rgb[o + 1] = 25;
-          rgb[o + 2] = 23;
-        } else {
-          rgb[o] = px[i];
-          rgb[o + 1] = px[i + 1];
-          rgb[o + 2] = px[i + 2];
-        }
-      }
-      return { w: c.width, h: c.height, rgb, mask };
-    }
-    if (greyOnly) {
-      const out = new Uint8Array(c.width * c.height);
-      for (let i = 0, o = 0; i < px.length; i += 4) out[o++] = Math.round(0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);
-      return { w: c.width, h: c.height, grey: out };
-    }
-    let grey = true;
-    for (let i = 0; i < px.length; i += 4) {
-      if (Math.abs(px[i] - px[i + 1]) + Math.abs(px[i + 1] - px[i + 2]) > 12) { grey = false; break; }
-    }
-    const n = grey ? 1 : 3;
-    const out = new Uint8Array(c.width * c.height * n);
-    for (let i = 0, o = 0; i < px.length; i += 4) for (let k = 0; k < n; k++) out[o++] = px[i + k];
-    return grey ? { w: c.width, h: c.height, grey: out } : { w: c.width, h: c.height, rgb: out };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-async function rasterizeMath(tex, display) {
-  const mj = await loadMathJax();
-  const renderNode = async () => {
-    const opts = { display: !!display, em: 16, ex: 8, containerWidth: 1200 };
-    return mj.tex2svgPromise ? await mj.tex2svgPromise(tex, opts) : mj.tex2svg(tex, opts);
-  };
-  let node = await renderNode();
-  let errEl = node?.querySelector('[data-mjx-error]');
-  if (errEl && /multiply defined/i.test(errEl.getAttribute('data-mjx-error') || '') && mj.texReset) {
-    mj.texReset();
-    node = await renderNode();
-    errEl = node?.querySelector('[data-mjx-error]');
-  }
-  if (!node || errEl) {
-    const msg = errEl?.getAttribute('data-mjx-error') || 'empty output';
-    console.warn('mathjax error:', msg, tex);
-    return null;
-  }
-  const orig = node.querySelector('svg');
-  if (!orig) return null;
-  const svg = orig.cloneNode(true);
-  svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  svg.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-  svg.style.color = '#1a1917';
-  const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
-  const vbRatio = vb.length === 4 && vb[2] > 0 && vb[3] > 0 ? vb[2] / vb[3] : 2;
-  let wEx = parseEx(svg.getAttribute('width'));
-  let hEx = parseEx(svg.getAttribute('height'));
-  if (!wEx && !hEx) {
-    hEx = display ? 4 : 2.2;
-    wEx = hEx * vbRatio;
-  } else if (!wEx) {
-    wEx = hEx * vbRatio;
-  } else if (!hEx) {
-    hEx = wEx / vbRatio;
-  }
-  const vEx = parseEx(svg.style.verticalAlign) || 0;
-  const ptW = wEx * (display ? 5.0 : 4.6);
-  const ptH = hEx * (display ? 5.0 : 4.6);
-  const scale = Math.min(6, 2800 / Math.max(1, ptW), 1600 / Math.max(1, ptH));
-  const pxW = Math.max(16, Math.round(ptW * scale));
-  const pxH = Math.max(16, Math.round(ptH * scale));
-  svg.setAttribute('width', `${pxW}px`);
-  svg.setAttribute('height', `${pxH}px`);
-  for (const t of svg.querySelectorAll('text')) {
-    if (!t.getAttribute('font-family')) t.setAttribute('font-family', MATH_CJK_FONT);
-  }
-  const xml = new XMLSerializer().serializeToString(svg).replace(/currentColor/g, '#1a1917');
-  const pic = await svgToImage(xml, pxW, pxH, { transparent: true });
-  return { ...pic, math: true, ptW, exH: hEx, valign: vEx };
-}
-
-let mmdReady = null;
-let mmdSeq = 0;
-function loadMermaid() {
-  if (!mmdReady) {
-    mmdReady = (async () => {
-      if (!window.mermaid) {
-        await loadScript(new URL('../vendor/mermaid/mermaid.min.js', import.meta.url).href);
-      }
-      window.mermaid.initialize({
-        startOnLoad: false,
-        theme: 'neutral',
-        securityLevel: 'loose',
-        htmlLabels: false,
-        flowchart: { htmlLabels: false },
-      });
-      return window.mermaid;
-    })();
-    mmdReady.catch(() => (mmdReady = null));
-  }
-  return mmdReady;
-}
-
-async function rasterizeMermaid(code) {
-  const mmd = await loadMermaid();
-  const { svg } = await mmd.render('of-mmd-' + ++mmdSeq, code);
-  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
-  const el = doc.querySelector('svg');
-  if (!el) return null;
-  let vw = 600;
-  let vh = 320;
-  const vb = (el.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
-  if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
-    vw = vb[2];
-    vh = vb[3];
-  } else {
-    vw = parseFloat(el.getAttribute('width')) || vw;
-    vh = parseFloat(el.getAttribute('height')) || vh;
-  }
-  if (!el.getAttribute('xmlns')) el.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  const maxW = 1400;
-  const k = Math.min(2.2, maxW / Math.max(vw, vh));
-  const xml = new XMLSerializer().serializeToString(el);
-  const pic = await svgToImage(xml, vw * k, vh * k);
-  return { ...pic, ptW: Math.min(320, vw * 0.62) };
-}
 
 // ------------------------------------------------------------------ how it is set
 const KEY = 'folio.type.v1';
