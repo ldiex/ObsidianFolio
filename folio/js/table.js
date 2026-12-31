@@ -33,12 +33,13 @@ function woodOf(look) {
       (async () => {
         const url = assetUrl('assets/oak.webp');
         if (!url) return null;
-        const img = await createImageBitmap(await (await fetch(url)).blob());
+        const img = new Image();
+        img.src = url;
+        await img.decode();
         const c = document.createElement('canvas');
-        [c.width, c.height] = [img.width, 512]; // (under that is the board's front edge)
+        [c.width, c.height] = [img.naturalWidth || img.width, 512]; // (under that is the board's front edge)
         const x = c.getContext('2d', { willReadFrequently: true });
         x.drawImage(img, 0, 0);
-        img.close();
         if (look.wood === 'walnut') {
           const d = x.getImageData(0, 0, c.width, c.height);
           const [lo, hi] = [[30, 17, 11], [134, 88, 58]];

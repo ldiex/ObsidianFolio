@@ -211,13 +211,16 @@ const mainOptions = {
   },
 };
 
+const ROOT_MAIN = path.join(__dirname, 'main.js');
+
 if (prod) {
   cleanDistForThreeFiles();
   await esbuild.build(mainOptions);
   syncReleaseFiles();
   cleanDistForThreeFiles();
+  fs.copyFileSync(path.join(DIST, 'main.js'), ROOT_MAIN);
   const files = fs.readdirSync(DIST).sort();
-  console.log(`Production build complete. dist/ contains ${files.length} file(s): ${files.join(', ')}`);
+  console.log(`Production build complete. dist/ contains ${files.length} file(s): ${files.join(', ')} (also synced root ./main.js)`);
 } else {
   cleanDistForThreeFiles();
   syncReleaseFiles();

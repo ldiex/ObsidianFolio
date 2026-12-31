@@ -9,24 +9,11 @@ import { readEpub } from './epub.js';
 import { Book, plainOf } from './compose.js';
 import { Columns } from './columns.js';
 
-const dir = (() => {
-  try {
-    return new URL('../../assets/type/', import.meta.url);
-  } catch {
-    return null;
-  }
-})();
-let rpcAssets = !dir;
 const textDec = new TextDecoder();
 async function get(name) {
-  if (rpcAssets) {
-    const bytes = await askMain('asset', { name });
-    if (!bytes) throw new Error(`${name} is missing`);
-    return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  }
-  const r = await fetch(new URL(name, dir));
-  if (!r.ok) throw new Error(`${name} is missing`);
-  return new Uint8Array(await r.arrayBuffer());
+  const bytes = await askMain('asset', { name });
+  if (!bytes) throw new Error(`${name} is missing`);
+  return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
 }
 const bin = async (n) => get(n + '.bin');
 const text = async (n) => textDec.decode(await get(n + '.txt'));
@@ -273,7 +260,6 @@ self.onmessage = ({ data }) => {
     if (fn) fn(data.got);
     return;
   }
-  if (data.rpcAssets) rpcAssets = true;
   const { id } = data;
   let told = 0;
   const step = (x) => {

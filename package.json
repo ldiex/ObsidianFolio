@@ -1,6 +1,6 @@
 {
   "name": "folio-book-reader",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "GPL-3.0-only",
   "private": true,
   "description": "Read any Markdown note inside Obsidian as a realistic 3D physical book with print typesetting, paper textures, lighting, bookmarks, and highlights.",

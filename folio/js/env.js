@@ -7,6 +7,7 @@ let _getPaletteHost = () => (typeof document !== 'undefined' ? document.body : n
 let _linkHandler = null;
 let _hasCustomAssetResolver = false;
 let _prefStorage = null;
+const _memPrefs = new Map();
 
 export function setAssetResolver(fn) {
   _hasCustomAssetResolver = typeof fn === 'function';
@@ -37,7 +38,7 @@ export function setPrefStorage(storage) {
 export function getPref(key) {
   try {
     if (_prefStorage) return _prefStorage.get(key);
-    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    return _memPrefs.has(key) ? _memPrefs.get(key) : null;
   } catch {
     return null;
   }
@@ -46,7 +47,7 @@ export function getPref(key) {
 export function setPref(key, value) {
   try {
     if (_prefStorage) _prefStorage.set(key, value);
-    else if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+    else _memPrefs.set(key, String(value));
   } catch {
     /* not remembered */
   }
@@ -55,7 +56,7 @@ export function setPref(key, value) {
 export function removePref(key) {
   try {
     if (_prefStorage) _prefStorage.remove(key);
-    else if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+    else _memPrefs.delete(key);
   } catch {
     /* not remembered */
   }

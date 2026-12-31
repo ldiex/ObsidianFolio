@@ -21,6 +21,14 @@ for (const name of distEntries) {
   assert.ok(fs.statSync(full).size > 0, `Empty build artifact: ${name}`);
 }
 
+const rootMainPath = path.join(PLUGIN_ROOT, 'main.js');
+assert.ok(fs.existsSync(rootMainPath), 'Root ./main.js must be emitted by npm run build for Obsidian Build Verification');
+assert.equal(
+  Buffer.compare(fs.readFileSync(rootMainPath), fs.readFileSync(path.join(DIST, 'main.js'))),
+  0,
+  'Root ./main.js must match dist/main.js byte-for-byte',
+);
+
 const manifest = JSON.parse(fs.readFileSync(path.join(DIST, 'manifest.json'), 'utf8'));
 assert.equal(manifest.id, 'folio-book-reader');
 assert.equal(manifest.name, 'Folio Book Reader');
