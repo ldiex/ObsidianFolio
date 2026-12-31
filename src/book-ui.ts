@@ -4,18 +4,28 @@
 import { Notice, setIcon } from 'obsidian';
 import { clamp } from '@folio/anim';
 import type { LinkDescription } from '@folio/env';
-import { MARKER_COLORS } from '@folio/ink';
+import { MARKER_COLORS, TOOL_KIND, inkSettings } from '@folio/ink';
 import { LIGHTS, DIM, type Lighting } from '@folio/lighting';
 import { flagsOf } from '@folio/markers';
 import { WALLS } from '@folio/palette';
 import { PAPER_ORDER, PAPER_TYPES, fullSettings, describeWeight } from '@folio/paper';
 import type { ReaderBarState } from '@folio/reader';
 import { TABLES } from '@folio/table';
-import { CLOTHS, CLOTH_NAMES } from '@folio/textures';
+import { CLOTHS, CLOTH_NAMES, hexToRgb, themePalette } from '@folio/textures';
 import { CURIOS, START, STEPS, STYLES, TYPES, lookFor } from '@folio/type/styles';
 import { wordsUnder } from '@folio/words';
 import type { BookEngine } from './book-engine';
 import { saveSettingsState, putBook } from './plugin-store';
+import {
+  FACE_TILES,
+  LIGHT_TILES,
+  SKIN_TILES,
+  TABLE_TILES,
+  applyBindingSwatch,
+  applySpriteTile,
+  drawTool,
+  type ToolSpriteKind,
+} from './ui-pictures';
 import type { BindingKind, BookChoice, BookOutlineItem, WallTheme } from './types';
 
 const STYLE_LABELS: Record<string, string> = {
@@ -43,6 +53,22 @@ const STYLE_LABELS: Record<string, string> = {
 };
 
 const CANDLE_MINUTES = [10, 15, 25, 45];
+const DAYLONG = 'linear-gradient(90deg,#f3a77c,#ffe9c4 22%,#fffdf4 46%,#ffe6ae 70%,#ff9c55 88%,#b8567a)';
+
+function glow(T: number): string {
+  const t = T / 100;
+  const g = t <= 66 ? 99.47 * Math.log(t) - 161.12 : 288.12 * Math.pow(t - 60, -0.0755);
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04;
+  const r = t <= 66 ? 255 : 329.7 * Math.pow(t - 60, -0.1332);
+  return `rgb(${[r, g, b].map((v) => Math.round(Math.min(255, Math.max(0, v)))).join(',')})`;
+}
+
+function formatClock(hours: number): string {
+  const h = Math.floor(hours) % 24;
+  const m = Math.floor((hours % 1) * 60);
+  return `${h}:${String(m).padStart(2, '0')}`;
+}
+
 const SWITCHES: Array<[string, string]> = [
   ['even', 'Even right edge'],
   ['spaced', 'Space between paragraphs'],
@@ -107,6 +133,7 @@ export class BookUI {
     this.root = engine.hostEl;
     this.buildDOM();
     this.bindDOM();
+    this.paintTools();
   }
 
   private makeIconBtn(parent: HTMLElement, icon: string, title: string, cls = 'folio-ib'): HTMLButtonElement {
@@ -171,21 +198,20 @@ export class BookUI {
     this.nextBtn = this.makeIconBtn(pagesGrp, 'chevron-right', 'Next page (→)');
 
     const toolsGrp = this.tray.createDiv({ cls: 'folio-tray-grp folio-tools' });
-    const toolDefs: Array<{ id: string; title: string; icon?: string; swatch?: string }> = [
-      { id: 'yellow', title: 'Yellow highlighter (H)', swatch: 'folio-swatch-dot folio-swatch-yellow' },
-      { id: 'pink', title: 'Pink highlighter', swatch: 'folio-swatch-dot folio-swatch-pink' },
-      { id: 'pen', title: 'Pen (P)', icon: 'pen-tool' },
-      { id: 'pencil', title: 'Pencil (G)', icon: 'pencil' },
-      { id: 'eraser', title: 'Eraser (E)', icon: 'eraser' },
+    const toolDefs: Array<{ id: string; title: string }> = [
+      { id: 'yellow', title: 'Yellow highlighter (H)' },
+      { id: 'pink', title: 'Pink highlighter' },
+      { id: 'pen', title: 'Pen (P)' },
+      { id: 'pencil', title: 'Pencil (G)' },
+      { id: 'eraser', title: 'Eraser (E)' },
     ];
     for (const def of toolDefs) {
       const btn = toolsGrp.createEl('button', {
         cls: 'folio-ib folio-tool-btn',
-        attr: { type: 'button', title: def.title, 'aria-pressed': 'false' },
+        attr: { type: 'button', title: def.title, 'aria-label': def.title, 'aria-pressed': 'false' },
       });
       btn.dataset.tool = def.id;
-      if (def.swatch) btn.createSpan({ cls: def.swatch });
-      else if (def.icon) setIcon(btn, def.icon);
+      btn.createEl('canvas', { cls: 'folio-tool-canvas' });
       this.toolBtns.set(def.id, btn);
     }
 
@@ -441,7 +467,27 @@ export class BookUI {
   }
 
   onOpened(): void {
+    this.paintTools();
     this.pokeChrome();
+  }
+
+  private paintTools(): void {
+    for (const [tool, btn] of this.toolBtns) {
+      const canvas = btn.querySelector('canvas');
+      if (!canvas) continue;
+      const rawKind = TOOL_KIND[tool] || 'eraser';
+      const kind: ToolSpriteKind =
+        rawKind === 'pen' || rawKind === 'pencil' || rawKind === 'marker' ? rawKind : 'eraser';
+      let rgb: [number, number, number] = [0, 0, 0];
+      if (tool === 'pen') {
+        rgb = inkSettings.penColor().rgb || [30, 28, 52];
+      } else if (tool === 'pencil') {
+        rgb = inkSettings.pencilColor().rgb || inkSettings.pencilGrade().rgb || [60, 60, 60];
+      } else if (tool !== 'eraser') {
+        rgb = hexToRgb(inkSettings.markerColor(tool).ui);
+      }
+      void drawTool(canvas, kind, rgb);
+    }
   }
 
   onOutline(o: BookOutlineItem[]): void {
@@ -731,10 +777,18 @@ export class BookUI {
     }
   }
 
-  private renderSlider(parent: HTMLElement, label: string, min: number, max: number, step: number, value: number): HTMLInputElement {
+  private renderSlider(
+    parent: HTMLElement,
+    label: string,
+    min: number,
+    max: number,
+    step: number,
+    value: number,
+    opts?: { trackGradient?: string; valueText?: string },
+  ): { input: HTMLInputElement; readout: HTMLElement | null } {
     const lbl = parent.createEl('label', { cls: 'folio-sl' });
     lbl.createSpan({ text: label });
-    return lbl.createEl('input', {
+    const input = lbl.createEl('input', {
       attr: {
         type: 'range',
         min: String(min),
@@ -743,6 +797,21 @@ export class BookUI {
         value: String(value),
       },
     });
+    const updateFill = () => {
+      const lo = parseFloat(input.min) || 0;
+      const hi = parseFloat(input.max) || 1;
+      const cur = parseFloat(input.value) || 0;
+      const frac = hi > lo ? clamp((cur - lo) / (hi - lo), 0, 1) : 0;
+      input.setCssProps({ '--v': frac.toFixed(4) });
+    };
+    if (opts?.trackGradient) {
+      input.setCssProps({ '--tr': opts.trackGradient });
+    } else {
+      updateFill();
+      input.addEventListener('input', updateFill);
+    }
+    const readout = opts?.valueText !== undefined ? lbl.createSpan({ cls: 'folio-sl-val', text: opts.valueText }) : null;
+    return { input, readout };
   }
 
   private renderLightPop(): void {
@@ -754,14 +823,22 @@ export class BookUI {
 
     this.lightPop.empty();
     this.lightPop.createDiv({ cls: 'folio-sec-label', text: 'Lights' });
-    const lightGrid = this.lightPop.createDiv({ cls: 'folio-grid-chips' });
-    for (const k of Object.keys(LIGHTS)) {
+    const lightGrid = this.lightPop.createDiv({ cls: 'folio-lights-grid' });
+    for (let i = 0; i < LIGHT_TILES.length; i++) {
+      const k = LIGHT_TILES[i];
       const lightDef = LIGHTS[k];
+      if (!lightDef) continue;
+      const on = L.isOn(k);
       const btn = lightGrid.createEl('button', {
-        cls: `folio-chip${L.isOn(k) ? ' is-active' : ''}`,
-        text: lightDef.label,
-        attr: { type: 'button' },
+        cls: 'folio-pic',
+        attr: {
+          type: 'button',
+          title: lightDef.label,
+          'aria-label': lightDef.label,
+          'aria-pressed': String(on),
+        },
       });
+      applySpriteTile(btn, 'lights', i, LIGHT_TILES.length);
       btn.addEventListener('click', () => {
         const turnOff = L.isOn(k) && L.choice === k;
         L.setChoice(k);
@@ -778,24 +855,42 @@ export class BookUI {
 
     const controls = this.lightPop.createDiv({ cls: 'folio-light-controls' });
     if (!id) {
-      const daySl = this.renderSlider(controls, 'Daylight', DIM[0], DIM[1], 0.02, L.daylight);
+      const { input: daySl } = this.renderSlider(controls, 'Daylight', DIM[0], DIM[1], 0.02, L.daylight);
       daySl.addEventListener('input', () => {
         L.daylight = parseFloat(daySl.value);
       });
     } else if (D && s) {
-      const brightSl = this.renderSlider(controls, 'Brightness', D.brightness[0], D.brightness[1], 0.05, s.brightness);
+      const { input: brightSl } = this.renderSlider(controls, 'Brightness', D.brightness[0], D.brightness[1], 0.05, s.brightness);
       brightSl.addEventListener('input', () => L.set(L.choice, 'brightness', parseFloat(brightSl.value)));
 
       if (D.warmth) {
-        const warmSl = this.renderSlider(controls, 'Warmth', D.warmth[0], D.warmth[1], 25, s.warmth ?? D.warmth[2]);
+        const warmGrad = `linear-gradient(90deg,${glow(D.warmth[0])},color-mix(in srgb,${glow(D.warmth[1])},#fff 45%))`;
+        const { input: warmSl } = this.renderSlider(controls, 'Warmth', D.warmth[0], D.warmth[1], 25, s.warmth ?? D.warmth[2], {
+          trackGradient: warmGrad,
+        });
         warmSl.addEventListener('input', () => L.set(L.choice, 'warmth', parseFloat(warmSl.value)));
       }
       if (D.time) {
-        const timeSl = this.renderSlider(controls, 'Time', D.time[0], D.time[1], 0.25, s.time ?? D.time[2]);
-        timeSl.addEventListener('input', () => L.set(L.choice, 'time', parseFloat(timeSl.value)));
+        const initTime = s.time ?? D.time[2];
+        const { input: timeSl, readout } = this.renderSlider(controls, 'Time', D.time[0], D.time[1], 0.25, initTime, {
+          trackGradient: DAYLONG,
+          valueText: formatClock(initTime),
+        });
+        timeSl.addEventListener('input', () => {
+          const val = parseFloat(timeSl.value);
+          L.set(L.choice, 'time', val);
+          if (readout) readout.setText(formatClock(val));
+        });
       }
       if (D.liveliness) {
-        const liveSl = this.renderSlider(controls, 'Liveliness', D.liveliness[0], D.liveliness[1], 0.05, s.liveliness ?? D.liveliness[2]);
+        const { input: liveSl } = this.renderSlider(
+          controls,
+          'Liveliness',
+          D.liveliness[0],
+          D.liveliness[1],
+          0.05,
+          s.liveliness ?? D.liveliness[2],
+        );
         liveSl.addEventListener('input', () => L.set(L.choice, 'liveliness', parseFloat(liveSl.value)));
       }
       if (D.timer) {
@@ -855,14 +950,22 @@ export class BookUI {
     });
 
     this.lightPop.createDiv({ cls: 'folio-sec-label', text: 'Wall' });
-    const wallRow = this.lightPop.createDiv({ cls: 'folio-row' });
+    const wallRow = this.lightPop.createDiv({ cls: 'folio-wall-row', attr: { role: 'radiogroup', 'aria-label': 'Wall' } });
+    const metaLook = this.engine.currentMeta?.look || null;
     for (const w of WALLS) {
       const label = w.label === 'The colour of the book' ? 'Book color' : w.label;
       const wallBtn = wallRow.createEl('button', {
-        cls: `folio-chip${this.engine.theme === w.key ? ' is-active' : ''}`,
-        text: label,
-        attr: { type: 'button' },
+        cls: 'folio-wall-dot',
+        attr: {
+          type: 'button',
+          role: 'radio',
+          title: label,
+          'aria-label': label,
+          'aria-checked': String(this.engine.theme === w.key),
+        },
       });
+      const bgColor = w.bg || (metaLook ? themePalette(metaLook).bg : '#3a4a3f');
+      wallBtn.setCssProps({ background: bgColor });
       wallBtn.addEventListener('click', () => {
         this.engine.setWall(w.key);
         this.renderLightPop();
@@ -870,15 +973,24 @@ export class BookUI {
     }
 
     this.lightPop.createDiv({ cls: 'folio-sec-label', text: 'Table' });
-    const tableRow = this.lightPop.createDiv({ cls: 'folio-grid-chips' });
-    for (const t of TABLES) {
+    const tableRow = this.lightPop.createDiv({ cls: 'folio-table-grid', attr: { role: 'radiogroup', 'aria-label': 'Table' } });
+    for (let i = 0; i < TABLE_TILES.length; i++) {
+      const key = TABLE_TILES[i];
+      const tableDef = TABLES.find((t) => t.key === key);
+      const label = tableDef?.label || key;
       const tableBtn = tableRow.createEl('button', {
-        cls: `folio-chip${this.engine.tableStyle === t.key ? ' is-active' : ''}`,
-        text: t.label,
-        attr: { type: 'button' },
+        cls: 'folio-pic',
+        attr: {
+          type: 'button',
+          role: 'radio',
+          title: label,
+          'aria-label': label,
+          'aria-checked': String(this.engine.tableStyle === key),
+        },
       });
+      applySpriteTile(tableBtn, 'tables', i, TABLE_TILES.length);
       tableBtn.addEventListener('click', () => {
-        this.engine.setTable(t.key);
+        this.engine.setTable(key);
         this.renderLightPop();
       });
     }
@@ -1112,14 +1224,26 @@ export class BookUI {
 
     if (!isCurio) {
       this.drawerBody.createDiv({ cls: 'folio-sec-label', text: 'Typeface' });
-      const faceGrid = this.drawerBody.createDiv({ cls: 'folio-grid-chips' });
+      const faceGrid = this.drawerBody.createDiv({ cls: 'folio-faces-grid', attr: { role: 'radiogroup', 'aria-label': 'Typeface' } });
       for (const k of Object.keys(TYPES)) {
-        const btn = faceGrid.createEl('button', {
-          cls: `folio-chip${look.type === k ? ' is-active' : ''}`,
-          text: TYPES[k].name,
-          attr: { type: 'button' },
-        });
-        btn.addEventListener('click', () => applyChoice({ type: k }));
+        const tileIdx = (FACE_TILES as readonly string[]).indexOf(k);
+        if (tileIdx >= 0) {
+          const btn = faceGrid.createEl('button', {
+            cls: 'folio-face-btn',
+            attr: { type: 'button', role: 'radio', 'aria-checked': String(look.type === k) },
+          });
+          const glyph = btn.createSpan({ cls: 'folio-face-glyph' });
+          applySpriteTile(glyph, 'faces', tileIdx, FACE_TILES.length, { mode: 'mask' });
+          btn.createEl('small', { text: TYPES[k].name });
+          btn.addEventListener('click', () => applyChoice({ type: k }));
+        } else {
+          const btn = faceGrid.createEl('button', {
+            cls: `folio-chip${look.type === k ? ' is-active' : ''}`,
+            text: TYPES[k].name,
+            attr: { type: 'button' },
+          });
+          btn.addEventListener('click', () => applyChoice({ type: k }));
+        }
       }
     }
 
@@ -1133,7 +1257,7 @@ export class BookUI {
       const raw = c[k];
       const val = typeof raw === 'number' ? raw : START[k] ?? 0;
       const max = (STEPS[k] ?? 1) - 1;
-      const sl = this.renderSlider(this.drawerBody, label, 0, max, 1, val);
+      const { input: sl } = this.renderSlider(this.drawerBody, label, 0, max, 1, val);
       sl.addEventListener('change', () => applyChoice({ [k]: +sl.value }));
     }
 
@@ -1203,13 +1327,25 @@ export class BookUI {
     const binding: BindingKind = meta.look?.material || 'cloth';
 
     this.drawerBody.createDiv({ cls: 'folio-sec-label', text: 'Paper stock' });
-    const paperGrid = this.drawerBody.createDiv({ cls: 'folio-grid-chips' });
-    for (const k of PAPER_ORDER) {
+    const paperGrid = this.drawerBody.createDiv({ cls: 'folio-papers-grid', attr: { role: 'radiogroup', 'aria-label': 'Paper' } });
+    const skinIdx = (SKIN_TILES as readonly string[]).indexOf(s.type);
+    const paperKeys = skinIdx >= 0 && !PAPER_ORDER.includes(s.type) ? [s.type, ...PAPER_ORDER] : PAPER_ORDER;
+    for (const k of paperKeys) {
+      const def = PAPER_TYPES[k];
+      if (!def) continue;
       const btn = paperGrid.createEl('button', {
-        cls: `folio-chip${s.type === k ? ' is-active' : ''}`,
-        text: PAPER_TYPES[k].label,
-        attr: { type: 'button' },
+        cls: 'folio-paper-btn',
+        attr: { type: 'button', role: 'radio', 'aria-checked': String(s.type === k) },
       });
+      const pic = btn.createSpan({ cls: 'folio-pic' });
+      const pIdx = PAPER_ORDER.indexOf(k);
+      if (pIdx >= 0) {
+        applySpriteTile(pic, 'papers', pIdx, PAPER_ORDER.length);
+      } else {
+        const sIdx = (SKIN_TILES as readonly string[]).indexOf(k);
+        if (sIdx >= 0) applySpriteTile(pic, 'skins', sIdx, SKIN_TILES.length, { autoHeight: true });
+      }
+      btn.createEl('small', { text: def.label });
       btn.addEventListener('click', () => {
         this.engine.setPaper({ type: k, gsm: undefined, surface: undefined, sheen: undefined, shade: undefined });
         this.renderPaperDrawer();
@@ -1220,30 +1356,43 @@ export class BookUI {
 
     const paperSliders: Array<['gsm' | 'surface' | 'sheen' | 'shade' | 'age' | 'wear', string, number, number, number]> = [
       ['gsm', 'Weight', 20, 300, 2],
-      ['surface', 'Surface', 0, 1, 0.02],
+      ['surface', 'Tooth', 0, 1, 0.02],
       ['sheen', 'Sheen', 0, 1, 0.02],
       ['shade', 'Shade', 0, 1, 0.02],
       ['age', 'Age', 0, 1, 0.02],
       ['wear', 'Wear', 0, 1, 0.02],
     ];
     for (const [key, label, min, max, step] of paperSliders) {
-      const sl = this.renderSlider(this.drawerBody, label, min, max, step, s[key]);
+      const { input: sl, readout } = this.renderSlider(
+        this.drawerBody,
+        label,
+        min,
+        max,
+        step,
+        s[key],
+        key === 'gsm' ? { valueText: `${Math.round(s[key])} g` } : undefined,
+      );
       sl.addEventListener('input', () => {
-        this.engine.setPaper({ type: s.type, v: 2, [key]: parseFloat(sl.value) });
+        const val = parseFloat(sl.value);
+        this.engine.setPaper({ type: s.type, v: 2, [key]: val });
+        if (readout && key === 'gsm') readout.setText(`${Math.round(val)} g`);
       });
     }
 
     this.drawerBody.createDiv({ cls: 'folio-sec-label', text: 'Binding' });
-    const bindRow = this.drawerBody.createDiv({ cls: 'folio-row' });
+    const bindRow = this.drawerBody.createDiv({ cls: 'folio-bindings-row', attr: { role: 'radiogroup', 'aria-label': 'Binding' } });
+    const clothHex = meta.look?.cloth || '#6b2238';
     for (const [kind, label] of [
       ['cloth', 'Cloth'],
       ['leather', 'Leather'],
     ] as Array<[BindingKind, string]>) {
       const btn = bindRow.createEl('button', {
-        cls: `folio-chip${binding === kind ? ' is-active' : ''}`,
-        text: label,
-        attr: { type: 'button' },
+        cls: 'folio-binding-btn',
+        attr: { type: 'button', role: 'radio', title: label, 'aria-label': label, 'aria-checked': String(binding === kind) },
       });
+      const swatch = btn.createSpan({ cls: 'folio-cloth' });
+      applyBindingSwatch(swatch, kind, clothHex);
+      btn.createEl('small', { text: label });
       btn.addEventListener('click', () => {
         this.engine.setBindingMaterial(kind);
         this.renderPaperDrawer();

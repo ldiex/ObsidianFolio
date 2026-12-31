@@ -14,6 +14,7 @@ import { setAssetResolver, setAsyncAssetResolver } from '@folio/env';
 import { configurePainter } from '@folio/painter';
 import { configurePdfJs } from '@folio/pdfdoc';
 import { abandon, configureTypesetter } from '@folio/textbook';
+import { resetUiPictures } from './ui-pictures';
 
 interface RasterResult {
   w: number;
@@ -531,6 +532,7 @@ export class PluginAssetRuntime {
 
   dispose(): void {
     abandon();
+    resetUiPictures();
     configurePainter({ workerUrl: null, pdfWorkerUrl: null });
     configureTypesetter(null);
     setAssetResolver(null);

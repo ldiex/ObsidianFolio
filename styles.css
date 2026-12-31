@@ -5,11 +5,13 @@
 .folio-book-root {
   --bg: #e6e3db;
   --fg: #1a1917;
-  --panel: color-mix(in srgb, var(--bg) 24%, #ffffff);
-  --fill: color-mix(in srgb, var(--fg) 8%, transparent);
-  --fill2: color-mix(in srgb, var(--fg) 16%, transparent);
+  --panel: color-mix(in srgb, var(--bg) 20%, #ffffff);
+  --raised: #ffffff;
+  --fill: color-mix(in srgb, var(--fg) 6%, transparent);
+  --fill2: color-mix(in srgb, var(--fg) 15%, transparent);
   --text2: color-mix(in srgb, var(--fg) 62%, transparent);
-  --lift: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 10px 28px rgba(0, 0, 0, 0.18);
+  --lift: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 12px 36px rgba(0, 0, 0, 0.17), 0 2px 7px rgba(0, 0, 0, 0.09);
+  color-scheme: light;
   position: relative;
   width: 100%;
   height: 100%;
@@ -23,14 +25,24 @@
   font-family: 'Folio CJK', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'LXGW WenKai', system-ui, sans-serif;
 }
 
+.workspace-leaf-content .view-content.folio-book-root[data-theme='dark'],
+.workspace-leaf-content .view-content.folio-book-root[data-theme='color'],
+.workspace-leaf-content .view-content.folio-book-root[data-night],
 .folio-book-root[data-theme='dark'],
 .folio-book-root[data-theme='color'],
 .folio-book-root[data-night] {
-  --panel: color-mix(in srgb, var(--bg) 82%, #1f1f1f);
-  --fill: color-mix(in srgb, var(--fg) 11%, transparent);
-  --fill2: color-mix(in srgb, var(--fg) 24%, transparent);
-  --text2: color-mix(in srgb, var(--fg) 68%, transparent);
-  --lift: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 12px 32px rgba(0, 0, 0, 0.45);
+  --panel: color-mix(in srgb, var(--bg) 87%, #ffffff);
+  --raised: color-mix(in srgb, var(--fg) 24%, var(--panel));
+  --fill: color-mix(in srgb, var(--fg) 9%, transparent);
+  --fill2: color-mix(in srgb, var(--fg) 22%, transparent);
+  --text2: color-mix(in srgb, var(--fg) 66%, transparent);
+  --lift: 0 0 0 0.5px rgba(255, 255, 255, 0.09), 0 14px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  color-scheme: dark;
+}
+
+.workspace-leaf-content .view-content.folio-book-root[data-night],
+.folio-book-root[data-night] {
+  --panel: color-mix(in srgb, var(--bg) 26%, #15120e);
 }
 
 .folio-book-root .folio-stage {
@@ -275,7 +287,7 @@
 .folio-book-root .folio-light-pop {
   top: 52px;
   right: 12px;
-  width: 268px;
+  width: 312px;
   max-height: calc(100% - 80px);
   overflow-y: auto;
 }
@@ -420,12 +432,312 @@
   justify-content: space-between;
   gap: 10px;
   font-size: 12.5px;
-  margin: 7px 0;
+  margin: 8px 0;
+}
+
+.folio-book-root .folio-sl-val {
+  min-width: 38px;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+
+.folio-book-root input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+  --tr: linear-gradient(90deg, color-mix(in srgb, var(--fg) 72%, transparent) calc(9px + (100% - 18px) * var(--v, 0)), var(--fill2) 0);
 }
 
 .folio-book-root .folio-sl input[type='range'] {
-  flex: 1;
-  max-width: 150px;
+  max-width: 170px;
+}
+
+.folio-book-root input[type='range']::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--tr);
+}
+
+.folio-book-root input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6.5px;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+/* Visual preview cards (lights, tables, papers, bindings, typefaces) */
+.folio-book-root .folio-pic {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  transition: filter 0.2s ease, transform 0.15s ease;
+}
+
+.folio-book-root .folio-pic[aria-pressed='true'],
+.folio-book-root .folio-pic[aria-checked='true'],
+.folio-book-root .folio-wall-dot[aria-checked='true'] {
+  outline: 2.5px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.folio-book-root .folio-lights-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.folio-book-root .folio-lights-grid .folio-pic {
+  height: 72px;
+}
+
+.folio-book-root .folio-lights-grid .folio-pic[aria-pressed='false'] {
+  filter: brightness(0.8) saturate(0.72);
+}
+
+.folio-book-root .folio-lights-grid .folio-pic:hover {
+  filter: brightness(1) saturate(1);
+}
+
+.folio-book-root .folio-wall-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.folio-book-root .folio-wall-dot {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+.folio-book-root[data-theme='dark'] .folio-wall-dot,
+.folio-book-root[data-theme='color'] .folio-wall-dot,
+.folio-book-root[data-night] .folio-wall-dot {
+  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.28);
+}
+
+.folio-book-root .folio-table-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 7px;
+  margin-top: 6px;
+}
+
+.folio-book-root .folio-table-grid .folio-pic {
+  height: 36px;
+  border-radius: 8px;
+}
+
+.folio-book-root .folio-papers-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px 8px;
+  margin-bottom: 10px;
+}
+
+.folio-book-root .folio-paper-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.folio-book-root .folio-paper-btn .folio-pic {
+  width: 100%;
+  aspect-ratio: 1.12;
+  border-radius: 10px;
+}
+
+.folio-book-root .folio-paper-btn small,
+.folio-book-root .folio-binding-btn small,
+.folio-book-root .folio-face-btn small {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--text2);
+  text-align: center;
+}
+
+.folio-book-root .folio-paper-btn[aria-checked='true'] .folio-pic,
+.folio-book-root .folio-binding-btn[aria-checked='true'] .folio-cloth {
+  outline: 2.5px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.folio-book-root .folio-paper-btn[aria-checked='true'] small,
+.folio-book-root .folio-binding-btn[aria-checked='true'] small,
+.folio-book-root .folio-face-btn[aria-checked='true'] small {
+  color: var(--fg);
+}
+
+.folio-book-root .folio-bindings-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  margin-top: 6px;
+}
+
+.folio-book-root .folio-binding-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.folio-book-root .folio-cloth {
+  width: 72px;
+  height: 50px;
+  border-radius: 10px;
+  background-color: var(--folio-cloth, #6b2238);
+  background-size: 200% 100%;
+  background-position: 0 0;
+  background-blend-mode: multiply;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+}
+
+.folio-book-root .folio-cloth[data-kind='leather'] {
+  background-position: 100% 0;
+}
+
+.folio-book-root .folio-faces-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.folio-book-root .folio-face-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  height: auto;
+  padding: 4px 2px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--fg);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.folio-book-root .folio-face-btn:hover {
+  background: var(--fill);
+}
+
+.folio-book-root .folio-face-btn[aria-checked='true'] {
+  background: var(--fill2);
+}
+
+.folio-book-root .folio-face-glyph {
+  display: block;
+  height: 36px;
+  background: currentColor;
+  -webkit-mask: var(--m) var(--at) / var(--s) no-repeat;
+  mask: var(--m) var(--at) / var(--s) no-repeat;
+}
+
+/* Realistic Blender-rendered tray tools */
+.folio-book-root .folio-tray-grp.folio-tools {
+  height: 46px;
+  padding: 0 6px;
+  overflow: visible;
+  clip-path: inset(-44px 0 0 0);
+}
+
+.folio-book-root .folio-tools .folio-tool-btn {
+  position: relative;
+  width: 38px;
+  height: 46px;
+  min-width: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.folio-book-root .folio-tools .folio-tool-btn:hover,
+.folio-book-root .folio-tools .folio-tool-btn.is-active,
+.folio-book-root .folio-tools .folio-tool-btn[aria-pressed='true'] {
+  background: transparent;
+}
+
+.folio-book-root .folio-tools .folio-tool-canvas {
+  position: absolute;
+  left: 1px;
+  top: 0;
+  width: 36px;
+  height: 78px;
+  transform: translateY(10px);
+  transition: transform 0.24s cubic-bezier(0.3, 1.35, 0.5, 1);
+  pointer-events: none;
+}
+
+.folio-book-root .folio-tools .folio-tool-btn:hover .folio-tool-canvas {
+  transform: translateY(5px);
+}
+
+.folio-book-root .folio-tools .folio-tool-btn[aria-pressed='true'] .folio-tool-canvas {
+  transform: translateY(-13px);
+}
+
+.folio-book-root .folio-tools .folio-tool-btn[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--fg);
+  opacity: 0.7;
+}
+
+.folio-book-root[data-night] .folio-tools .folio-tool-canvas,
+.folio-book-root[data-theme='dark'] .folio-tools .folio-tool-canvas {
+  filter: brightness(0.82);
 }
 
 .folio-book-root .folio-switch {

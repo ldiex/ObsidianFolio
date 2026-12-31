@@ -169,6 +169,7 @@ declare module '@folio/env' {
     openLink(url: string, reader: Reader): boolean;
   }
 
+  export function assetUrl(rel: string): string;
   export function setAssetResolver(fn: ((rel: string) => string) | null): void;
   export function setAsyncAssetResolver(fn: ((rel: string) => Promise<string>) | null): void;
   export function setPaletteHost(el: HTMLElement | (() => HTMLElement | null) | null): void;
@@ -188,10 +189,20 @@ declare module '@folio/ink' {
   }
 
   export const MARKER_COLORS: MarkerColorDef[];
+  export const TOOL_KIND: Record<string, string>;
+
+  export interface InkColorDef {
+    id: string;
+    name: string;
+    rgb?: [number, number, number];
+  }
 
   export interface InkSettingsController {
     reload(): void;
     markerColor(id: string): MarkerColorDef;
+    penColor(): InkColorDef;
+    pencilGrade(): InkColorDef;
+    pencilColor(): InkColorDef;
   }
 
   export const inkSettings: InkSettingsController;
@@ -329,6 +340,7 @@ declare module '@folio/palette' {
   export interface WallDef {
     key: import('./types').WallTheme;
     label: string;
+    bg: string | null;
   }
 
   export const WALLS: WallDef[];
@@ -685,8 +697,10 @@ declare module '@folio/textures' {
   export const CLOTH_NAMES: Record<string, string>;
   export function chooseLook(id: string, title: string, opts?: { designed?: boolean }): Partial<import('./types').BookLook>;
   export function coverPicture(img: ImageBitmap, aspect: number): HTMLCanvasElement;
+  export function hexToRgb(hex: string): [number, number, number];
   export function luminance(hex: string): number;
   export function printedTexture(canvas: HTMLCanvasElement, aniso: number): THREE.Texture;
+  export function themePalette(look: import('./types').BookLook): { bg: string; fg: string };
 }
 
 declare module '@folio/type/obsidian' {

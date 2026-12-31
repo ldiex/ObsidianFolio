@@ -74,6 +74,9 @@ function collectCoreAssetPaths() {
   for (const name of fs.readdirSync(path.join(ROOT, 'assets/light')).sort()) {
     if (name.endsWith('.webp')) rels.push(`assets/light/${name}`);
   }
+  for (const name of fs.readdirSync(path.join(ROOT, 'assets/ui')).sort()) {
+    if (name.endsWith('.webp')) rels.push(`assets/ui/${name}`);
+  }
   for (const name of fs.readdirSync(path.join(ROOT, 'fonts')).sort()) {
     if (name.endsWith('.woff2')) rels.push(`fonts/${name}`);
   }
